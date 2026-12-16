@@ -1,9 +1,9 @@
 {
-  "name": "ZONES",
-  "title": "Zones",
+  "name": "ZONES+",
+  "title": "Zones+ (personal copy)",
   "version": "2.1",
   "category": "Tools",
-  "description": "Lists the zones on the selected side, and the channels in one of them. MENU puts that side in the zone.",
+  "description": "A personal copy of ZONES 2.1 to try before it is in the site's list. Lists the zones on the selected side, and the channels in one of them. MENU puts that side in the zone.",
   "needs": "SYS_FEATURE_ZONE",
   "source": "zones.c",
   "picture": "zones.png",

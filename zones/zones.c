@@ -593,5 +593,5 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("ZONES", enter, key, tick, leave,
+USER_APP("ZONES+", enter, key, tick, leave,
 	"UP/DN   MOVE\n0-9     GO TO\nV/M     ITS CHANNELS\nMENU    USE THE ZONE\nEXIT    LEAVE");
