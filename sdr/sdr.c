@@ -9,7 +9,9 @@
  * 64 columns is tuned and measured in turn (RADIO_ProbeRssi, 3.2 ms each: a sweep is about a quarter of a second). On
  * wide spans a column is the strongest of up to four looks across its width, as GLASS does. Listening stops the
  * sweep: the receiver is the system's own on the cursor's frequency (gVfo, RADIO_Apply), so each mode is heard as
- * the main screen hears it, and the VFO is put back as it was when the app is left.
+ * the main screen hears it, and the VFO is put back as it was when the app is left. WFM (broadcast FM, 64-108 MHz) is
+ * heard through the MCU's own FM receiver instead, as FM RADIO and the main screen's VFO hear it, while the BK4819 is
+ * kept quiet; listening in 87.5-108 MHz in NFM or FM takes WFM by itself (1.6).
  *
  * The tone a station sends (CTCSS or DCS) is read while listening, as the main screen does, and saved with V/M. The
  * memory channels are ticks in the line under the spectrum, blue, and frequencies skipped red: AUTO, 7 and 9 and
@@ -17,7 +19,7 @@
  *
  * Colors: the radio's own theme (SYS_FEATURE_THEME), read when the app opens: the marked column blue with a white
  * arrow under it, the levels green, yellow and red as on the main screen. Receive only. */
-#define APP_VERSION "1.5"
+#define APP_VERSION "1.6"
 #define APP_AUTHOR "@cvhviz"
 #include "app/userapp.h"
 #include "app/appdata.h"
@@ -27,6 +29,8 @@
 #include "app/scratch.h"
 #include "driver/bk4819.h"
 #include "driver/st7735s.h"
+#include "driver/system.h"
+#include "platform/jl_sdk/fmrx.h"
 #include "radio/radio.h"
 #include "radio/tones.h"
 #include "store/channels.h"
@@ -60,13 +64,18 @@
 #define FN_MS      3000u                 /* F waits this long for its key */
 #define TONE_MS    5000u                 /* the tone is looked for this long into a signal */
 #define CH_A_TICK  24u                   /* memory channels read a tick, at the start: 999 in about half a second */
+#define BC_LO      8750000u              /* 10 Hz: the broadcast band, WFM by itself, as the main screen's VFO */
+#define BC_HI      10800000u
+#define FM_LEVEL_MS 250u                 /* WFM: the FM receiver's level read this often */
+
+void BCAST_ClockCheck(void);             /* app/bcast.h: the timer's real rate while the FM receiver runs */
 
 enum { V_PAN, V_LIST, V_LEVEL, V_COUNT };
-enum { M_NFM, M_FM, M_AM, M_USB, M_COUNT };
+enum { M_NFM, M_FM, M_AM, M_USB, M_WFM, M_COUNT };
 enum { T_LIVE, T_AVG, T_PEAK, T_COUNT };
 
 static const char *const VIEW_NAME[V_COUNT] = { "PAN", "LIST", "LEVEL" };
-static const char *const MODE_NAME[M_COUNT] = { "NFM", "FM", "AM", "USB" };
+static const char *const MODE_NAME[M_COUNT] = { "NFM", "FM", "AM", "USB", "WFM" };
 static const char *const TRACE_NAME[T_COUNT] = { "LIVE", "AVG", "PEAK" };
 /* a column's width, 10 Hz: 1 kHz to 2.5 MHz, so the span is 64 kHz to 160 MHz */
 static const uint32_t STEPS[] = { 100, 250, 500, 625, 1000, 1250, 2500, 5000, 6250, 10000, 25000, 31250, 50000, 100000,
@@ -82,6 +91,7 @@ static const Band_t BANDS[] = {
 	{ "MARINE 156-162", 15900000u,  9, M_FM },
 	{ "WEATHER 162.4",  16247500u,  3, M_FM },
 	{ "FRS GMRS 462",   46500000u,  9, M_FM },
+	{ "FM BCAST 88-108", 9800000u, 11, M_WFM },
 };
 #define BAND_N ((uint8_t)(sizeof BANDS / sizeof BANDS[0]))
 
@@ -123,6 +133,8 @@ static uint32_t s_sum, s_cnt;
 static uint16_t s_hist_ms, s_settle_ms;   /* settle: the first readings after tuning are left out */
 
 static bool     s_listen, s_auto_live;
+static bool     s_fmrx;                  /* listening in WFM: the FM receiver is on */
+static uint16_t s_fm_raw, s_fm_ms;       /* WFM: its level as the BK4819's RSSI would read (0.5 dB), and when read */
 static uint32_t s_listen_f;
 static uint16_t s_quiet_ms;
 static uint32_t s_skip_f, s_skip_ms;
@@ -415,7 +427,7 @@ static void draw_bar(void)
 	uint8_t x;
 	const char *state;
 	uint16_t fill;
-	bool open = s_listen && RADIO_State() == RADIO_RX_OPEN;
+	bool open = s_listen && (s_fmrx || RADIO_State() == RADIO_RX_OPEN);
 	uint32_t sig = (uint32_t)s_c.view | (uint32_t)s_listen << 4 | (uint32_t)open << 5 | (uint32_t)s_frozen << 6
 	               | (uint32_t)s_fn << 7;
 
@@ -475,7 +487,7 @@ static void draw_tags(void)
 	uint8_t x = 2, tx;
 	uint16_t raw = cursor_raw();
 	uint16_t tone = s_listen ? s_tone : 0u;
-	uint32_t sig = (uint32_t)s_c.mode | (uint32_t)s_c.trace << 2 | (uint32_t)(s_c.autol != 0) << 4 | (uint32_t)tone << 8;
+	uint32_t sig = (uint32_t)s_c.mode | (uint32_t)s_c.trace << 3 | (uint32_t)(s_c.autol != 0) << 5 | (uint32_t)tone << 8;
 
 	if (sig != s_tags_sig) {             /* the pills: only when one of them changes */
 		s_tags_sig = sig;
@@ -1033,11 +1045,63 @@ static void tone_tick(uint16_t ms)
 	}
 }
 
+/* WFM: the FM receiver's level as the BK4819's RSSI would read, 0.5 dB from -160 dBm (FM RADIO's reading: negative
+ * and dBm-like on a radio, a positive one on the old 0-60 scale) */
+static uint16_t fm_raw(void)
+{
+	int r = FMRX_Rssi(), dbm = r > 0 ? r - 100 : r < 0 ? r : -160;
+	return (uint16_t)(dbm < -160 ? 0 : (dbm + 160) * 2);
+}
+
+static void fm_off(void)
+{
+	if (!s_fmrx)
+		return;
+	s_fmrx = false;
+	SYSTEM_SetTicksPerSec(0);            /* the crystal's rate again */
+	FMRX_Close();
+	FMRX_BeepPrepare();                  /* the DAC back to the key beeps */
+}
+
 static void listen_on(uint32_t f)
 {
+	bool quiet = !s_listen || s_fmrx;    /* the BK4819 kept quiet (RADIO_ProbeBegin) now */
+
 	if (!FREQ_OK(f))
 		return;
-	if (!s_listen)
+	if (s_c.mode != M_AM && s_c.mode != M_USB && f >= BC_LO && f <= BC_HI)
+		s_c.mode = M_WFM;                /* a broadcast station: WFM, as the main screen's VFO */
+	if (s_c.mode == M_WFM && f >= FMRX_MIN_KHZ * 100u && f <= FMRX_MAX_KHZ * 100u) {
+		if (!quiet)
+			RADIO_ProbeBegin();          /* the BK4819 quiet, the FM receiver plays */
+		tone_reset();
+		if (s_fmrx)
+			(void)FMRX_Tune(f / 100u);
+		else {
+			FMRX_SetVolume(s_vfo.volume > 15u ? 15u : s_vfo.volume);
+			s_fmrx = FMRX_Open(f / 100u, FMRX_DAC | FMRX_RX | FMRX_FAST);
+			if (!s_fmrx) {
+				SYSTEM_SetTicksPerSec(0);
+				FMRX_BeepPrepare();
+				s_listen = false;
+				note(FMRX_TooFast() ? "FM CLOCK WRONG" : "FM DID NOT START", C_TX);
+				return;
+			}
+		}
+		s_listen = true;
+		s_listen_f = f;
+		s_quiet_ms = 0;
+		s_fm_raw = 0;
+		s_fm_ms = FM_LEVEL_MS;
+		s_cnt = s_sum = 0;
+		s_lo = 0xFFFF;
+		s_hi = 0;
+		s_settle_ms = 300u;
+		s_redraw_text = true;
+		return;
+	}
+	fm_off();
+	if (quiet)
 		RADIO_ProbeEnd();                /* the receiver is the system's again (it tunes to gVfo) */
 	s_listen = true;
 	s_listen_f = f;
@@ -1062,17 +1126,30 @@ static void listen_off(void)
 	if (!s_listen)
 		return;
 	tone_reset();
+	if (s_fmrx)
+		fm_off();                        /* the BK4819 has been quiet all along */
+	else
+		RADIO_ProbeBegin();
 	s_listen = s_auto_live = false;
-	RADIO_ProbeBegin();
 	s_bin = s_sub = 0;
 	s_redraw_text = true;
 }
 
 static void listen_tick(void)
 {
-	uint16_t r = RADIO_Rssi();
+	uint16_t r;
 
-	tone_tick(gAppTickMs);
+	if (s_fmrx) {                        /* WFM: the FM receiver's level, a few times a second */
+		BCAST_ClockCheck();
+		if ((s_fm_ms += gAppTickMs) >= FM_LEVEL_MS) {
+			s_fm_ms = 0;
+			s_fm_raw = fm_raw();
+		}
+		r = s_fm_raw;
+	} else {
+		r = RADIO_Rssi();
+		tone_tick(gAppTickMs);
+	}
 	if (s_settle_ms) {
 		s_settle_ms = s_settle_ms > gAppTickMs ? (uint16_t)(s_settle_ms - gAppTickMs) : 0u;
 		return;
@@ -1091,7 +1168,7 @@ static void listen_tick(void)
 		s_hist_n = (uint8_t)((s_hist_n + 1u) % HIST_N);
 	}
 	if (s_auto_live) {                   /* AUTO: gone quiet a while, the sweep goes on */
-		if (r < s_c.sq * 2u && RADIO_State() != RADIO_RX_OPEN) {
+		if (r < s_c.sq * 2u && (s_fmrx || RADIO_State() != RADIO_RX_OPEN)) {
 			if ((s_quiet_ms += gAppTickMs) >= QUIET_MS)
 				listen_off();
 		} else
@@ -1291,6 +1368,7 @@ static void save_channel(uint32_t f)
 		ch.scan = true;
 		ch.has_ext = true;
 		ch.mod = (uint8_t)(s_c.mode == M_AM ? MOD_AM : s_c.mode == M_USB ? MOD_USB : MOD_FM);
+		ch.no_wfm = f >= BC_LO && f <= BC_HI && s_c.mode != M_WFM;   /* in the broadcast band a channel is WFM */
 		ch.step = s_vfo.step;
 		ch.squelch = s_vfo.squelch;
 		ch.rx_tone = s_listen && f == s_listen_f ? s_tone : 0;   /* the station's tone, as heard */
@@ -1358,10 +1436,15 @@ static void retune(int32_t by)
 
 	if (!FREQ_OK(f))
 		return;
-	s_listen_f = f;
-	gVfo.freq = f;
-	RADIO_Apply();
-	tone_reset();
+	if (s_fmrx || (s_c.mode != M_AM && s_c.mode != M_USB && f >= BC_LO && f <= BC_HI))
+		listen_on(f);                    /* WFM: the FM receiver tunes there; into the broadcast band it takes over,
+		                                  * out of its range the BK4819 does */
+	else {
+		s_listen_f = f;
+		gVfo.freq = f;
+		RADIO_Apply();
+		tone_reset();
+	}
 	if (f < left_f())                    /* off the band shown: it slides along */
 		recenter(s_c.center - step_w() * ((left_f() - f) / step_w() + 1u));
 	else if (f >= left_f() + span_w())
@@ -1641,7 +1724,7 @@ static void conf_default(void)
 {
 	s_c.center = gVfo.freq;
 	s_c.step = 5;                        /* 12.5 kHz: 800 kHz shown */
-	s_c.mode = gVfo.mod == MOD_AM ? M_AM : gVfo.mod == MOD_USB ? M_USB : gVfo.narrow ? M_NFM : M_FM;
+	s_c.mode = gVfo.mod == MOD_AM ? M_AM : gVfo.mod == MOD_USB ? M_USB : gVfo.wfm ? M_WFM : gVfo.narrow ? M_NFM : M_FM;
 	s_c.trace = T_LIVE;
 	s_c.autol = 0;
 	s_c.view = V_PAN;
@@ -1678,7 +1761,7 @@ static void enter(void)
 	/* it opens on the radio's own frequency, the cursor on it, in its mode; the rest is as it was left */
 	if (FREQ_OK(gVfo.freq)) {
 		s_c.center = gVfo.freq;
-		s_c.mode = gVfo.mod == MOD_AM ? M_AM : gVfo.mod == MOD_USB ? M_USB : gVfo.narrow ? M_NFM : M_FM;
+		s_c.mode = gVfo.mod == MOD_AM ? M_AM : gVfo.mod == MOD_USB ? M_USB : gVfo.wfm ? M_WFM : gVfo.narrow ? M_NFM : M_FM;
 	}
 	fit_center();
 	s_cur = N / 2u;
@@ -1708,8 +1791,9 @@ static void leave(void)
 		s_in->release(INPUT_BIT(KEY_HASH));
 	s_in = 0;
 	tone_reset();
-	if (!s_listen)
+	if (!s_listen || s_fmrx)
 		RADIO_ProbeEnd();
+	fm_off();
 	s_listen = s_auto_live = false;
 	gVfo = s_vfo;                        /* the VFO as it was */
 	RADIO_Apply();
