@@ -333,19 +333,25 @@ static void draw_preview(void)
 
 static void draw_list(bool full)
 {
-	if (full)
+	/* the ten roles on a panel in the accent's faint tint, as FM RADIO's; the one chosen on an accent bar, each color
+	 * on a rounded chip with a rim, so a dark one shows */
+	uint16_t tint = mix(COLOR_BG, COLOR_ACCENT, 1, 6), rim = mix(tint, COLOR_TEXT, 1, 4);
+
+	if (full) {
 		Clear("THEME", "");
+		box(0, ROW_TOP, LCD_WIDTH, (uint8_t)(ROW_H * THEME_COUNT), tint, COLOR_BG);
+	}
 	for (unsigned r = 0; r < THEME_COUNT; r++) {
 		uint8_t  y = (uint8_t)(ROW_TOP + ROW_H * r);
 		bool     sel = r == s_sel;
-		uint16_t bg = sel ? COLOR_ACCENT : COLOR_BG;
+		uint16_t bg = sel ? COLOR_ACCENT : tint;
 
-		ST7735S_FillRect(0, y, 100, ROW_H, COLOR_BG);
+		ST7735S_FillRect(1, y, 99, ROW_H, tint);
 		if (sel)
-			box(0, y, 100, ROW_H, COLOR_ACCENT, COLOR_BG);
-		UI_PrintPadded(s_roles[r], 3, y, COLOR_TEXT, bg, 16);
-		box(102, y, 25, (uint8_t)(ROW_H - 1u), mix(COLOR_BG, COLOR_TEXT, 1, 4), COLOR_BG);   /* a rim, for a dark color */
-		ST7735S_FillRect(103, (uint8_t)(y + 1), 23, (uint8_t)(ROW_H - 3), s_work[r]);
+			box(1, y, 99, ROW_H, COLOR_ACCENT, tint);
+		UI_PrintPadded(s_roles[r], 4, y, COLOR_TEXT, bg, 15);
+		box(102, y, 24, (uint8_t)(ROW_H - 1u), rim, tint);
+		box(103, (uint8_t)(y + 1), 22, (uint8_t)(ROW_H - 3), s_work[r], rim);
 	}
 	draw_preview();
 }
@@ -356,7 +362,8 @@ static void draw_pick(bool full)
 
 	if (full) {
 		Clear(s_roles[s_sel], "PICK");
-		UI_PrintString("4 6 UP/DN MOVE", 2, 103, COLOR_DIM, COLOR_BG, 1);
+		UI_PrintString("MOVE", pill(1, 102, "4 6 UP/DN", mix(COLOR_BG, COLOR_ACCENT, 1, 4), COLOR_INFO, COLOR_BG) - 1u, 103,
+		               COLOR_DIM, COLOR_BG, 1);   /* as the help screen's keys */
 		keys_line("MENU TAKE|EXIT BACK");
 	}
 	for (unsigned i = 0; i < SWATCHES; i++) {
