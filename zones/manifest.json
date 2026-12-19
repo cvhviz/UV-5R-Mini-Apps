@@ -1,11 +1,11 @@
 {
   "name": "ZONES+",
   "title": "Zones+ (personal copy)",
-  "version": "2.1",
+  "version": "2.2",
   "category": "Tools",
-  "description": "A personal copy of ZONES 2.1 to try before it is in the site's list. Lists the zones on the selected side, and the channels in one of them. MENU puts that side in the zone.",
+  "description": "A personal copy of ZONES 2.2. Lists the zones on the selected side, and the channels in one of them. MENU puts that side in the zone. * adds, renames and deletes zones (deleting keeps the channels), with undo.",
   "needs": "SYS_FEATURE_ZONE",
   "source": "zones.c",
   "picture": "zones.png",
-  "news": "2.1: nine rows of zones or channels, and one line of key help (MENU ENTER, EXIT BACK), zone numbers with two digits. 2.0: lists the selected side's zones, titled SIDE A ZONE or SIDE B ZONE. MENU puts that side in the zone. V/M lists the zone's channels."
+  "news": "2.2: * opens the zone's actions: ADD A ZONE (named on the keypad), RENAME, DELETE (asks first; the channels stay) and UNDO LAST CHANGE. Empty zones are listed, in gray. Needs a system with zone writing. 2.1: nine rows of zones or channels, and one line of key help (MENU ENTER, EXIT BACK), zone numbers with two digits. 2.0: lists the selected side's zones, titled SIDE A ZONE or SIDE B ZONE. MENU puts that side in the zone. V/M lists the zone's channels."
 }

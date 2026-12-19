@@ -1,20 +1,27 @@
-/* ZONES: the selected side's zone, from the MMZ1 table Codeplug Studio writes at external 0xC000.
+/* ZONES: the selected side's zone, from the MMZ1 table Codeplug Studio writes at external 0xC000, and the table
+ * itself: zones added, renamed and deleted.
  *
  * The system keeps each side's zone (SYS_FEATURE_ZONE, get and set). This app reads the table itself, with the
- * same rules as the system's ZONES_Check, lists the zones that have a filled channel, and sets the selected side
- * only. The title names that side. No key changes side. Nothing here writes the flash: set saves through the system.
+ * same rules as the system's ZONES_Check, lists every zone (one with no filled channel in gray), and sets the
+ * selected side only. The title names that side. No key changes side. The table is written through the system
+ * (revision 2's write), which checks it, fills in the CRC and writes the header last; on an older system the app
+ * only reads.
  *
- * Screen 1: ALL CHANNELS, then each zone ("3 HILLS 12"), nine rows. UP/DOWN move, 0-9 jump (two digits for 10-24),
- * MENU sets the zone and leaves, V/M opens screen 2, EXIT leaves with nothing changed. The bottom row is the key help
- * (MENU and EXIT), or a notice while there is one (a number being typed, the side on VFO). Numbers have two digits.
+ * Screen 1: ALL CHANNELS, then each zone ("03 HILLS 12"), nine rows. UP/DOWN move, 0-9 jump (two digits for 10-24),
+ * MENU sets the zone and leaves, V/M opens screen 2, * the zone's actions, EXIT leaves with nothing changed. The
+ * bottom row is the key help, or a notice while there is one.
  * Screen 2: that zone's filled channels ("012 CITY RPTR", or the frequency when the channel has no name). MENU sets
  * the zone and leaves on that channel. EXIT goes back to the list.
- * A side that is on VFO is not set: MENU says so. A table the system has not taken makes set return false. */
+ * Actions (*): ADD A ZONE (named on the keypad, up to 12 characters), RENAME and DELETE the selected zone, and
+ * UNDO LAST CHANGE (the table before the last write is kept while the app is open; undo again puts the change back).
+ * DELETE asks first. It takes the zone out of the table, the later zones move up one, and no channel is touched.
+ * A side that is on VFO is not set: MENU says so. */
 #include <stddef.h>
 #include "app/userapp.h"
 #include "driver/extflash.h"
+#include "app/scratch.h"
 
-#define APP_VERSION "2.1"
+#define APP_VERSION "2.2"
 
 #define SLOTS   999u
 #define MAXZ    24u
@@ -23,7 +30,8 @@
 #define ROWS    9                           /* the list: rows 0-8; row 9 the key help, or a notice */
 
 enum { T_NO = 0, T_NONE, T_BAD, T_OK, T_REFUSED };
-enum { P_READ = 0, P_LIST, P_CHANS };
+enum { P_READ = 0, P_LIST, P_CHANS, P_ACT, P_NAME, P_DEL };
+enum { A_ADD, A_RENAME, A_DELETE, A_UNDO };
 
 static const ZoneFeature_t *s_z;
 static uint8_t  s_state, s_phase;
@@ -37,8 +45,17 @@ static char     s_side;                     /* 'A' or 'B': the selected side whe
 static uint8_t  s_typed;
 static uint32_t s_typed_at;
 static bool     s_changed, s_clear;
-static bool     s_vfo;
-static uint32_t s_vfo_at;
+static const char *s_note;                  /* the bottom row for a while: "SAVED", "SIDE A IS ON VFO" */
+static uint16_t s_note_color;
+static uint32_t s_note_at;
+static bool     s_zw;                       /* the system writes the table (the zone feature's revision 2) */
+static bool     s_undo;                     /* scratch's second 4 KB: the table before the last write */
+static uint8_t  s_act, s_acts, s_actv[4];   /* the actions: the one chosen, how many, which */
+static uint8_t  s_actz;                     /* the zone they are for (1-based), 0 for none */
+static uint8_t  s_edit;                     /* typing: 0 a new zone, else the zone renamed */
+static char     s_name[13];
+static TextEntry_t s_te;
+static uint8_t *s_sec;                      /* scratch: the table being written, then the one before it */
 static uint8_t  s_map[125];                 /* screen 2: this zone's filled members */
 static uint8_t  s_czone;
 static int      s_csel, s_ctop;
@@ -177,13 +194,12 @@ static char *name_of(unsigned zone, char *b)
 	return b + i;
 }
 
-static void build_rows(void)
+static void build_rows(void)                /* every zone, the empty ones too: a zone just added is one */
 {
 	s_rows = 1;
 	s_row[0] = 0;
 	for (unsigned i = 0; i < s_n; i++)
-		if (s_live[i])
-			s_row[s_rows++] = (uint8_t)(i + 1);
+		s_row[s_rows++] = (uint8_t)(i + 1);
 }
 
 static int find_row(unsigned zone)
@@ -210,6 +226,14 @@ static void go_to(unsigned zone)
 		s_sel = (uint8_t)r;
 		follow();
 	}
+}
+
+static void note(const char *t, uint16_t color)
+{
+	s_note = t;
+	s_note_color = color;
+	s_note_at = gAppsUptimeMs;
+	s_changed = true;
 }
 
 static void side_title(char *b)
@@ -261,17 +285,17 @@ static void draw_list(bool full)
 		if (i == s_sel)
 			UI_PrintPadded(b, 2, (uint8_t)(16 + 11 * r), COLOR_TEXT, COLOR_ACCENT, 21);
 		else
-			Print((int)r, b, s_row[i] == cur ? COLOR_RX : COLOR_TEXT);
+			Print((int)r, b, s_row[i] == cur ? COLOR_RX : s_row[i] && !s_live[s_row[i] - 1] ? COLOR_DIM : COLOR_TEXT);
 	}
 	if (s_typed) {
 		char *p = Put(b, "GO TO ");
 		p = PutInt(p, s_typed);
 		Put(p, "_");
-	} else if (s_vfo) {
-		Put(Put(b, "SIDE "), s_side == 'B' ? "B IS ON VFO" : "A IS ON VFO");
-	} else
-		b[0] = 0;
-	Print(9, b[0] ? b : "MENU ENTER  EXIT BACK", s_vfo ? COLOR_WARN : b[0] ? COLOR_TEXT : COLOR_DIM);
+		Print(9, b, COLOR_TEXT);
+	} else if (s_note)
+		Print(9, s_note, s_note_color);
+	else
+		Print(9, s_zw ? "MENU USE  * ADD/EDIT" : "MENU ENTER  EXIT BACK", COLOR_DIM);
 }
 
 static void message(const char *a, const char *b, const char *c, const char *d)
@@ -293,13 +317,17 @@ static void draw_state(void)
 	else if (!gAppsFlashOk)
 		message("NO FLASH", "", "", "");
 	else if (s_state == T_BAD)
-		message("ZONE TABLE IS BAD", "WRITE IT AGAIN", "", "");
+		message("ZONE TABLE IS BAD", "WRITE IT AGAIN", "WITH THE CPS OR", "CODEPLUG STUDIO");
 	else if (s_state == T_REFUSED)
 		message("THE RADIO HAS NOT", "TAKEN THIS TABLE", "RESTART IT", "");
 	else if (s_phase == P_READ)
 		message("READING CHANNELS", "", "", "");
+	else if (s_zw)
+		message("NO ZONES YET", "* ADDS ONE", "", "");
 	else
 		message("NO ZONES", "WRITE ZONES WITH THE", "CPS OR CODEPLUG", "STUDIO");
+	if (s_note)
+		Print(9, s_note, s_note_color);
 }
 
 /* ------------------------------------------------------------------------------------------ a zone's channels */
@@ -417,20 +445,22 @@ static void draw_chans(bool full)
 		char *p = Put(b, "GO TO ");
 		p = PutInt(p, s_cnum);
 		Put(p, "_");
-	} else if (s_vfo)
-		Put(Put(b, "SIDE "), s_side == 'B' ? "B IS ON VFO" : "A IS ON VFO");
+		Print(9, b, COLOR_TEXT);
+	} else if (s_note)
+		Print(9, s_note, s_note_color);
 	else
-		b[0] = 0;
-	Print(9, b[0] ? b : "MENU ENTER  EXIT BACK", s_vfo ? COLOR_WARN : b[0] ? COLOR_TEXT : COLOR_DIM);
+		Print(9, "MENU ENTER  EXIT BACK", COLOR_DIM);
 }
 
 /* MENU. On VFO, say so and set nothing. set false: the radio has not taken the table. */
 static AppsResult_t pick(unsigned zone, int channel)
 {
 	if (!APP_ChannelMode()) {
-		s_vfo = true;
-		s_vfo_at = gAppsUptimeMs;
-		s_changed = true;
+		note(s_side == 'B' ? "SIDE B IS ON VFO" : "SIDE A IS ON VFO", COLOR_WARN);
+		return APPS_STAY;
+	}
+	if (zone && !s_live[zone - 1u]) {          /* the system takes only a zone with a filled channel */
+		note("THE ZONE IS EMPTY", COLOR_WARN);
 		return APPS_STAY;
 	}
 	if (!s_z->set(zone)) {
@@ -446,30 +476,305 @@ static AppsResult_t pick(unsigned zone, int channel)
 	return APPS_EXIT;
 }
 
+/* ------------------------------------------------------------------------------------------ writing */
+/* The table as it is into scratch, and a copy for undo after it; no table yet (or none that passes): a new one. */
+static bool begin(void)
+{
+	uint32_t len = 0;
+
+	s_sec = SCRATCH_Get(&len);
+	if (!s_sec || len < 8192u)
+		return false;
+	EXTFLASH_Read(0xC000u, s_sec, 4096u);
+	memcpy(s_sec + 4096, s_sec, 4096u);
+	if (s_state != T_OK)
+		memset(s_sec, 0, 4096u);
+	return true;
+}
+
+static void recount(void)
+{
+	for (unsigned i = 0; i < s_n; i++) {
+		uint8_t m[125];
+
+		members(i, m);
+		for (unsigned j = 0; j < 125; j++)
+			m[j] &= s_liveset[j];
+		s_live[i] = (uint16_t)ones(m, 125);
+	}
+}
+
+/* The table read again after a write, with zone sel (1-based, 0 ALL) selected. */
+static void reload(unsigned sel)
+{
+	s_state = (uint8_t)check_table();
+	if (s_state != T_OK)
+		s_n = 0;
+	recount();
+	build_rows();
+	s_sel = s_top = 0;
+	go_to(sel);
+	s_phase = P_LIST;
+	s_changed = s_clear = true;
+}
+
+/* s_sec written; undoable: what was there before is a table to go back to. */
+static bool commit(unsigned sel, bool undoable)
+{
+	bool ok = s_z->write(s_sec);
+
+	if (ok)
+		s_undo = undoable;
+	reload(sel);
+	note(ok ? "SAVED" : "SAVE FAILED", ok ? COLOR_RX : COLOR_TX);
+	return ok;
+}
+
+static void put_name(unsigned i, const char *name)
+{
+	uint8_t *p = s_sec + NAMES + 16u * i;
+
+	memset(p, 0, 16);
+	for (unsigned k = 0; k < 12u && name[k]; k++)
+		p[k] = (uint8_t)name[k];
+}
+
+static void save_name(void)
+{
+	unsigned len = 0, i;
+	bool undoable = s_state == T_OK || s_state == T_NO;
+
+	while (len < 12u && s_name[len])
+		len++;
+	while (len && s_name[len - 1u] == ' ')
+		s_name[--len] = 0;
+	if (!len) {
+		s_phase = P_LIST;
+		s_clear = true;
+		note("NO NAME: NOT SAVED", COLOR_WARN);
+		return;
+	}
+	if (!begin()) {
+		s_phase = P_LIST;
+		s_clear = true;
+		note("NO ROOM TO WORK", COLOR_TX);
+		return;
+	}
+	if (s_edit) {
+		put_name(s_edit - 1u, s_name);
+		commit(s_edit, undoable);
+		return;
+	}
+	i = s_n;
+	put_name(i, s_name);
+	memset(s_sec + MAPS + 128u * i, 0, 128);
+	s_sec[5] = (uint8_t)(i + 1u);
+	commit(i + 1u, undoable);
+}
+
+/* Zone z (1-based) out of the table: the later ones move up one. Its channels stay as they are. The selected side
+ * follows: in z it is in all channels after, in a later zone it moves with it. */
+static void delete_zone(unsigned z)
+{
+	unsigned i = z - 1u, n = s_n, cur = s_z->get(side_i());
+
+	if (!z || z > n || !begin()) {
+		s_phase = P_LIST;
+		s_clear = true;
+		note("NOT DELETED", COLOR_TX);
+		return;
+	}
+	for (unsigned k = i; k + 1u < n; k++) {
+		memcpy(s_sec + NAMES + 16u * k, s_sec + NAMES + 16u * (k + 1u), 16);
+		memcpy(s_sec + MAPS + 128u * k, s_sec + MAPS + 128u * (k + 1u), 128);
+	}
+	memset(s_sec + NAMES + 16u * (n - 1u), 0, 16);
+	memset(s_sec + MAPS + 128u * (n - 1u), 0, 128);
+	s_sec[5] = (uint8_t)(n - 1u);
+	if (!commit(z < n ? z : z - 1u, true))
+		return;
+	if (cur == z)
+		s_z->set(0);
+	else if (cur > z)
+		s_z->set(cur - 1u);
+}
+
+static void undo(void)
+{
+	uint32_t len = 0;
+
+	s_sec = SCRATCH_Get(&len);
+	if (!s_undo || !s_sec || len < 8192u)
+		return;
+	memcpy(s_sec, s_sec + 4096, 4096u);
+	EXTFLASH_Read(0xC000u, s_sec + 4096, 4096u);   /* and what is there now: undo again puts it back */
+	commit(s_row[s_sel], s_state == T_OK || s_state == T_NO);
+}
+
+/* ------------------------------------------------------------------------------------------ the actions */
+static void open_act(void)
+{
+	unsigned z = s_state == T_OK && s_sel < s_rows ? s_row[s_sel] : 0u;
+
+	if (!s_zw) {
+		note("UPDATE THE SYSTEM", COLOR_WARN);
+		return;
+	}
+	if (s_state != T_OK && s_state != T_NO && s_state != T_NONE)
+		return;
+	s_acts = 0;
+	s_actv[s_acts++] = A_ADD;
+	if (z) {
+		s_actv[s_acts++] = A_RENAME;
+		s_actv[s_acts++] = A_DELETE;
+	}
+	if (s_undo)
+		s_actv[s_acts++] = A_UNDO;
+	s_actz = (uint8_t)z;
+	s_act = 0;
+	s_phase = P_ACT;
+	s_note = 0;
+	s_changed = s_clear = true;
+}
+
+static void draw_act(bool full)
+{
+	char b[24], t[16];
+
+	if (s_actz)
+		name_of(s_actz, t);
+	if (full)
+		Clear(s_actz ? t : "ZONES", "");
+	for (unsigned r = 0; r < 4u; r++) {
+		char *p = b;
+
+		if (r >= s_acts) {
+			Print((int)r, "", COLOR_TEXT);
+			continue;
+		}
+		switch (s_actv[r]) {
+		case A_ADD:    Put(p, "ADD A ZONE"); break;
+		case A_RENAME: Put(p, "RENAME IT"); break;
+		case A_DELETE: Put(p, "DELETE IT"); break;
+		default:       Put(p, "UNDO LAST CHANGE"); break;
+		}
+		if (r == s_act)
+			UI_PrintPadded(b, 2, (uint8_t)(16 + 11 * r), COLOR_TEXT, COLOR_ACCENT, 21);
+		else
+			Print((int)r, b, s_actv[r] == A_DELETE ? COLOR_WARN : COLOR_TEXT);
+	}
+	if (s_actz) {
+		Print(5, "DELETING A ZONE KEEPS", COLOR_DIM);
+		Print(6, "ITS CHANNELS", COLOR_DIM);
+	}
+	Print(9, "MENU PICK  EXIT BACK", COLOR_DIM);
+}
+
+static void draw_name(bool full)
+{
+	char b[24];
+	char *p;
+
+	if (full) {
+		Clear(s_edit ? "RENAME ZONE" : "NEW ZONE", "");
+		Print(0, "ITS NAME, UP TO 12:", COLOR_DIM);
+		Print(5, "2-9 LETTERS  * DELETE", COLOR_DIM);
+		Print(6, "F ABC/123  UP/DN EDIT", COLOR_DIM);
+		Print(9, "MENU SAVE  EXIT BACK", COLOR_DIM);
+	}
+	TEXT_Line(&s_te, b, 13);
+	Print(2, b, COLOR_TEXT);
+	p = Put(b, "TYPING ");
+	Put(p, TEXT_ModeName(&s_te));
+	Print(3, b, COLOR_INFO);
+}
+
+static void draw_del(bool full)
+{
+	char b[24], *p = b;
+
+	if (!full)
+		return;
+	Clear("DELETE ZONE", "");
+	*p++ = (char)('0' + s_actz / 10);
+	*p++ = (char)('0' + s_actz % 10);
+	*p++ = ' ';
+	name_of(s_actz, p);
+	Print(1, b, COLOR_TEXT);
+	Print(3, "THE ZONE GOES. ITS", COLOR_DIM);
+	Print(4, "CHANNELS STAY IN THE", COLOR_DIM);
+	Print(5, "RADIO AS THEY ARE.", COLOR_DIM);
+	Print(9, "MENU DELETE EXIT KEEP", COLOR_WARN);
+}
+
+static void do_act(void)
+{
+	switch (s_actv[s_act]) {
+	case A_ADD:
+		if (s_n >= MAXZ) {
+			s_phase = P_LIST;
+			s_clear = true;
+			note("24 ZONES: NO ROOM", COLOR_WARN);
+			return;
+		}
+		s_edit = 0;
+		s_name[0] = 0;
+		break;
+	case A_RENAME:
+		s_edit = s_actz;
+		name_of(s_actz, s_name);
+		break;
+	case A_DELETE:
+		s_phase = P_DEL;
+		s_changed = s_clear = true;
+		return;
+	default:
+		undo();
+		return;
+	}
+	TEXT_Start(&s_te, s_name, 12, TEXT_NAME);
+	s_phase = P_NAME;
+	s_changed = s_clear = true;
+}
+
 /* ------------------------------------------------------------------------------------------ the app */
 static void enter(void)
 {
-	const ZoneFeature_t *f = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, ZONE_FEATURE_REV);
+	const ZoneFeature_t *f = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, 2u);
 
-	s_z = f && f->size >= sizeof(ZoneFeature_t) ? f : 0;
+	if (f && f->size >= 16u && f->write)
+		s_zw = true;
+	else {
+		s_zw = false;
+		f = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, 1u);
+		if (f && f->size < 12u)
+			f = 0;
+	}
+	s_z = f;
+	s_n = 0;
+	s_undo = false;
+	s_note = 0;
 	s_phase = P_READ;
 	s_slot = 0;
 	s_typed = 0;
 	s_cdig = 0;
 	s_sel = s_top = 0;
 	s_rows = 0;
-	s_vfo = false;
 	s_changed = s_clear = true;
 	s_side = APP_Side();
 	memset(s_liveset, 0, sizeof s_liveset);
 	if (!s_z || !gAppsFlashOk)
 		return;
 	s_state = (uint8_t)check_table();
-	if (s_state != T_OK)
+	if (s_state != T_OK && !(s_zw && (s_state == T_NO || s_state == T_NONE)))
 		s_phase = P_LIST;
 }
 
-static void leave(void) {}
+static void leave(void)
+{
+	if (s_phase == P_NAME)
+		TEXT_End();
+}
 
 static void ready(void)
 {
@@ -487,9 +792,38 @@ static AppsResult_t key(KEY_Code_t k)
 {
 	int d = KEY_Digit(k);
 
-	if (s_vfo && k != KEY_ACT_EXIT) {
-		s_vfo = false;
+	if (s_phase == P_NAME) {                   /* the typing service has every key, EXIT too */
+		TextResult_t t = TEXT_Key(&s_te, k, gAppsUptimeMs);
+
+		if (t == TEXT_DONE)
+			save_name();
+		else if (t == TEXT_CANCEL) {
+			s_phase = P_LIST;
+			s_clear = true;
+		}
 		s_changed = true;
+		return APPS_STAY;
+	}
+	if (s_note && k != KEY_ACT_EXIT) {
+		s_note = 0;
+		s_changed = true;
+	}
+	if (s_phase == P_ACT || s_phase == P_DEL) {
+		if (k == KEY_ACT_EXIT) {
+			s_phase = P_LIST;
+			s_clear = true;
+		} else if (s_phase == P_DEL && k == KEY_ACT_MENU)
+			delete_zone(s_actz);
+		else if (s_phase == P_ACT && k == KEY_ACT_MENU)
+			do_act();
+		else if (s_phase == P_ACT && (k == KEY_ACT_UP || k == KEY_ACT_DOWN))
+			s_act = (uint8_t)((s_act + s_acts + (k == KEY_ACT_UP ? -1 : 1)) % s_acts);
+		s_changed = true;
+		return APPS_STAY;
+	}
+	if (k == KEY_STAR && s_phase != P_READ && s_phase != P_CHANS && s_z && gAppsFlashOk) {
+		open_act();
+		return APPS_STAY;
 	}
 	if (k == KEY_ACT_EXIT) {
 		if (s_phase == P_CHANS && s_state == T_OK) {
@@ -536,7 +870,8 @@ static AppsResult_t key(KEY_Code_t k)
 	} else if (k == KEY_ACT_MENU) {
 		return pick(s_row[s_sel], -1);
 	} else if (k == KEY_ACT_VM) {
-		open_chans(s_row[s_sel]);
+		if (!open_chans(s_row[s_sel]))
+			note(s_row[s_sel] ? "NO CHANNELS IN IT" : "ALL: USE THE RADIO", COLOR_WARN);
 	} else if (k == KEY_ACT_UP) {
 		s_sel = s_sel ? (uint8_t)(s_sel - 1) : (uint8_t)(s_rows - 1);
 		follow();
@@ -551,47 +886,42 @@ static AppsResult_t key(KEY_Code_t k)
 static AppsResult_t tick(bool full)
 {
 	full = full || s_clear;
-	if (!s_z || !gAppsFlashOk || (s_state != T_OK && s_state != T_REFUSED)) {
-		if (full)
-			draw_state();
-		s_clear = false;
-		return APPS_STAY;
-	}
-	if (s_state == T_REFUSED) {
-		if (full)
-			draw_state();
-		s_clear = false;
-		return APPS_STAY;
-	}
-	if (s_phase == P_READ) {
+	if (s_phase == P_READ && s_z && gAppsFlashOk) {
 		read_live();
-		if (s_slot >= SLOTS)
-			ready();
-		else if (full)
-			draw_state();
-		s_clear = s_phase == P_READ ? false : s_clear;
-		full = s_phase == P_LIST;
+		if (s_slot < SLOTS) {
+			if (full)
+				draw_state();
+			s_clear = false;
+			return APPS_STAY;
+		}
+		ready();
+		full = true;
 	}
-	if (s_phase == P_READ)
-		return APPS_STAY;
 	if (s_typed && gAppsUptimeMs - s_typed_at > 1500u) {
 		go_to(s_typed);
 		s_typed = 0;
 		s_changed = true;
 	}
-	if (s_vfo && gAppsUptimeMs - s_vfo_at > 2000u) {
-		s_vfo = false;
+	if (s_note && gAppsUptimeMs - s_note_at > 2500u) {
+		s_note = 0;
 		s_changed = true;
 	}
 	if (full || s_changed) {
-		if (s_phase == P_CHANS)
-			draw_chans(full);
-		else
-			draw_list(full);
+		switch (s_phase) {
+		case P_ACT:   draw_act(full); break;
+		case P_NAME:  draw_name(full); break;
+		case P_DEL:   draw_del(full); break;
+		case P_CHANS: draw_chans(full); break;
+		default:
+			if (s_z && gAppsFlashOk && s_state == T_OK)
+				draw_list(full);
+			else
+				draw_state();
+		}
 		s_clear = s_changed = false;
 	}
 	return APPS_STAY;
 }
 
 USER_APP("ZONES+", enter, key, tick, leave,
-	"UP/DN   MOVE\n0-9     GO TO\nV/M     ITS CHANNELS\nMENU    USE THE ZONE\nEXIT    LEAVE");
+	"UP/DN   MOVE\n0-9     GO TO\nV/M     ITS CHANNELS\nMENU    USE THE ZONE\n*       ADD, RENAME,\n        DELETE, UNDO\nEXIT    LEAVE");
