@@ -1368,7 +1368,6 @@ static void save_channel(uint32_t f)
 		ch.scan = true;
 		ch.has_ext = true;
 		ch.mod = (uint8_t)(s_c.mode == M_AM ? MOD_AM : s_c.mode == M_USB ? MOD_USB : MOD_FM);
-		ch.no_wfm = f >= BC_LO && f <= BC_HI && s_c.mode != M_WFM;   /* in the broadcast band a channel is WFM */
 		ch.step = s_vfo.step;
 		ch.squelch = s_vfo.squelch;
 		ch.rx_tone = s_listen && f == s_listen_f ? s_tone : 0;   /* the station's tone, as heard */
