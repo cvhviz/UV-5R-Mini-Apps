@@ -338,7 +338,7 @@ static void draw_list(bool full)
 	uint16_t tint = mix(COLOR_BG, COLOR_ACCENT, 1, 6), rim = mix(tint, COLOR_TEXT, 1, 4);
 
 	if (full) {
-		Clear("THEME", "");
+		Clear("THEME+", "");
 		box(0, ROW_TOP, LCD_WIDTH, (uint8_t)(ROW_H * THEME_COUNT), tint, COLOR_BG);
 	}
 	for (unsigned r = 0; r < THEME_COUNT; r++) {
@@ -411,14 +411,14 @@ static void draw_msg(bool full)
 
 	if (!full)
 		return;
-	Clear("THEME", "");
+	Clear("THEME+", "");
 	panel_msg(m[0], c, m[1], m[2], m[3]);
 	keys_line("MENU BACK|EXIT LEAVE");
 }
 
 static void draw_none(void)
 {
-	Clear("THEME", "");
+	Clear("THEME+", "");
 	panel_msg("NEEDS A NEWER SYSTEM", COLOR_WARN, "", "UPDATE THE RADIO", "");
 	keys_line("EXIT LEAVE");
 }
@@ -745,7 +745,7 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("THEME", enter, key, tick, leave,
+USER_APP("THEME+", enter, key, tick, leave,
 	"UP/DN   CHOOSE A ROLE\n"
 	"MENU    PICK ITS COLOR\n"
 	"1       PRESETS\n"
