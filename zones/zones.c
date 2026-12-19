@@ -33,7 +33,15 @@ enum { T_NO = 0, T_NONE, T_BAD, T_OK, T_REFUSED };
 enum { P_READ = 0, P_LIST, P_CHANS, P_ACT, P_NAME, P_DEL };
 enum { A_ADD, A_RENAME, A_DELETE, A_UNDO };
 
-static const ZoneFeature_t *s_z;
+/* SYS_FEATURE_ZONE as revision 2 has it (the personal build's zone writing). The site's headers have revision 1,
+ * without write, so the app has its own copy: the same members at the same places. */
+typedef struct {
+	uint16_t size, rev;
+	unsigned (*get)(unsigned side);
+	bool     (*set)(unsigned zone);
+	bool     (*write)(const uint8_t *sector);   /* revision 2 */
+} ZoneTable_t;
+static const ZoneTable_t *s_z;
 static uint8_t  s_state, s_phase;
 static uint8_t  s_n;
 static uint16_t s_live[MAXZ];
@@ -740,13 +748,13 @@ static void do_act(void)
 /* ------------------------------------------------------------------------------------------ the app */
 static void enter(void)
 {
-	const ZoneFeature_t *f = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, 2u);
+	const ZoneTable_t *f = (const ZoneTable_t *)SYS_Feature(SYS_FEATURE_ZONE, 2u);
 
 	if (f && f->size >= 16u && f->write)
 		s_zw = true;
 	else {
 		s_zw = false;
-		f = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, 1u);
+		f = (const ZoneTable_t *)SYS_Feature(SYS_FEATURE_ZONE, 1u);
 		if (f && f->size < 12u)
 			f = 0;
 	}
