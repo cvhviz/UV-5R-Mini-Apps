@@ -7,9 +7,9 @@
  * (revision 2's write), which checks it, fills in the CRC and writes the header last; on an older system the app
  * only reads.
  *
- * Screen 1: ALL CHANNELS, then each zone ("03 HILLS 12"), nine rows. UP/DOWN move, 0-9 jump (two digits for 10-24),
+ * Screen 1: ALL CHANNELS, then each zone ("03 HILLS 12", the number in a badge), nine rows. UP/DOWN move, 0-9 jump (two digits for 10-24),
  * MENU sets the zone and leaves, V/M opens screen 2, * the zone's actions, EXIT leaves with nothing changed. The
- * bottom row is the key help, or a notice while there is one.
+ * bottom line is the keys as badges, or a notice while there is one. 2.4: the system's look, as THEME+.
  * Screen 2: that zone's filled channels ("012 CITY RPTR", or the frequency when the channel has no name). MENU sets
  * the zone and leaves on that channel. EXIT goes back to the list.
  * Actions (*): ADD A ZONE (named on the keypad, up to 12 characters), RENAME and DELETE the selected zone, and
@@ -64,13 +64,14 @@ static void __attribute__((unused)) live_print(int row, const char *text, uint16
 #define Clear(t, r)    live_clear(t, r)
 #define Print(r, t, c) live_print(r, t, c)
 
-#define APP_VERSION "2.3"
+#define APP_VERSION "2.4"
 
 #define SLOTS   999u
 #define MAXZ    24u
 #define NAMES   0x200u
 #define MAPS    0x400u
-#define ROWS    9                           /* the list: rows 0-8; row 9 the key help, or a notice */
+#define ROWS    9                           /* the zones: 9 rows; the bottom line the keys, or a notice */
+#define CROWS   7                           /* a zone's channels: 7 rows, then the chosen one's frequency */
 
 enum { T_NO = 0, T_NONE, T_BAD, T_OK, T_REFUSED };
 enum { P_READ = 0, P_LIST, P_CHANS, P_ACT, P_NAME, P_DEL };
@@ -279,6 +280,143 @@ static void go_to(unsigned zone)
 	}
 }
 
+/* ------------------------------------------------------------------------------------- the system's look (2.4)
+ * As THEME+ and the radio's own screens: numbers in badges, the row chosen on an accent bar, the keys as badges on
+ * the bottom line, messages and the frequency in panels in the accent's faint tint, notes in amber. */
+#define LIST_Y  13u                         /* the first row */
+#define ROW_H   11u
+#define KEYS_Y  117u                        /* the bottom line of key badges */
+
+static uint16_t mix(uint16_t b, uint16_t a, unsigned num, unsigned den)
+{
+	unsigned r = (((b >> 11) & 31u) * (den - num) + ((a >> 11) & 31u) * num) / den;
+	unsigned g = (((b >> 5) & 63u) * (den - num) + ((a >> 5) & 63u) * num) / den;
+	unsigned l = ((b & 31u) * (den - num) + (a & 31u) * num) / den;
+
+	return (uint16_t)(r << 11 | g << 5 | l);
+}
+
+static uint16_t tint(void) { return mix(COLOR_BG, COLOR_ACCENT, 1, 6); }
+
+static unsigned slen(const char *s)
+{
+	unsigned n = 0;
+
+	while (s[n])
+		n++;
+	return n;
+}
+
+/* a box with its corners cut to the color around it */
+static void box(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t fill, uint16_t around)
+{
+	ST7735S_FillRect(x, y, w, h, fill);
+	ST7735S_FillRect(x, y, 1, 1, around);
+	ST7735S_FillRect((uint8_t)(x + w - 1), y, 1, 1, around);
+	ST7735S_FillRect(x, (uint8_t)(y + h - 1), 1, 1, around);
+	ST7735S_FillRect((uint8_t)(x + w - 1), (uint8_t)(y + h - 1), 1, 1, around);
+}
+
+/* a word in a badge; the x after it and a gap */
+static uint8_t pill(uint8_t x, uint8_t y, const char *t, uint16_t fill, uint16_t fg, uint16_t around)
+{
+	uint8_t w = (uint8_t)(6u * slen(t) + 3u);
+
+	box(x, y, w, 9, fill, around);
+	UI_PrintString(t, (uint8_t)(x + 2), (uint8_t)(y + 1), fg, fill, 1);
+	return (uint8_t)(x + w + 3u);
+}
+
+/* The bottom line: "MENU USE|EXIT BACK", each a key and its word. The last of several is at the right. A notice, while
+ * there is one, in a tag of its color instead. */
+static void keys_line(const char *s)
+{
+	uint8_t x = 1;
+
+	ST7735S_FillRect(0, KEYS_Y - 1u, LCD_WIDTH, 11, COLOR_BG);
+	if (s_note) {
+		(void)pill(1, KEYS_Y, s_note, s_note_color, COLOR_BG, COLOR_BG);
+		return;
+	}
+	while (*s) {
+		char     k[8], w[10];
+		unsigned n = 0, m = 0;
+
+		while (*s && *s != ' ' && *s != '|' && n < sizeof k - 1u)
+			k[n++] = *s++;
+		k[n] = 0;
+		while (*s == ' ')
+			s++;
+		while (*s && *s != '|' && m < sizeof w - 1u)
+			w[m++] = *s++;
+		w[m] = 0;
+		if (*s == '|')
+			s++;
+		if (!*s && x > 1u)
+			x = (uint8_t)(LCD_WIDTH - 6u * (n + m) - 5u);
+		x = (uint8_t)(pill(x, KEYS_Y, k, COLOR_ACCENT, COLOR_BG, COLOR_BG) - 1u);
+		UI_PrintString(w, x, (uint8_t)(KEYS_Y + 1u), COLOR_DIM, COLOR_BG, 1);
+		x = (uint8_t)(x + 6u * m + 5u);
+	}
+}
+
+/* typing a number: "GO TO" in a badge, the digits after it */
+static void typed_line(int n)
+{
+	char b[6], *p;
+	uint8_t x;
+
+	ST7735S_FillRect(0, KEYS_Y - 1u, LCD_WIDTH, 11, COLOR_BG);
+	x = (uint8_t)(pill(1, KEYS_Y, "GO TO", COLOR_ACCENT, COLOR_BG, COLOR_BG) - 1u);
+	p = PutInt(b, n);
+	Put(p, "_");
+	UI_PrintString(b, x, (uint8_t)(KEYS_Y + 1u), COLOR_TEXT, COLOR_BG, 1);
+}
+
+/* a message in a panel: its first line as a colored tag, the rest under it */
+static void panel_msg(const char *tag, uint16_t c, const char *a, const char *b, const char *d)
+{
+	uint16_t t = tint();
+	uint8_t  x = (uint8_t)((LCD_WIDTH - (6u * slen(tag) + 3u)) / 2u);
+
+	box(0, 16, LCD_WIDTH, 56, t, COLOR_BG);
+	(void)pill(x, 21, tag, c, COLOR_BG, t);
+	UI_PrintString(a, 4, 36, COLOR_TEXT, t, 1);
+	UI_PrintString(b, 4, 46, COLOR_TEXT, t, 1);
+	UI_PrintString(d, 4, 56, COLOR_TEXT, t, 1);
+}
+
+/* a note, as the key help's: an amber mark and amber text */
+static void amber(uint8_t y, const char *t)
+{
+	ST7735S_FillRect(0, (uint8_t)(y + 1u), 2, 4, COLOR_WARN);
+	UI_PrintString(t, 4, y, COLOR_WARN, COLOR_BG, 1);
+}
+
+/* A row of a list: its number in a badge ("" none), the name, the side's badge on the side's own zone, the count at the
+ * right. num NULL: the row cleared. */
+static void list_row(unsigned r, const char *num, const char *name, uint16_t c, bool sel, char side, const char *right)
+{
+	uint8_t  y = (uint8_t)(LIST_Y + ROW_H * r), x = 4;
+	uint16_t bg = sel ? COLOR_ACCENT : COLOR_BG;
+
+	ST7735S_FillRect(0, y, LCD_WIDTH, ROW_H, COLOR_BG);
+	if (!num)
+		return;
+	if (sel)
+		box(0, y, LCD_WIDTH, ROW_H, COLOR_ACCENT, COLOR_BG);
+	if (*num)
+		x = pill(2, (uint8_t)(y + 1u), num, sel ? COLOR_BG : mix(COLOR_BG, COLOR_ACCENT, 1, 4), sel ? COLOR_ACCENT : COLOR_INFO, bg);
+	UI_PrintString(name, x, (uint8_t)(y + 2u), sel ? COLOR_TEXT : c, bg, 1);
+	x = (uint8_t)(125u - 6u * slen(right));
+	UI_PrintString(right, x, (uint8_t)(y + 2u), sel ? COLOR_TEXT : COLOR_DIM, bg, 1);
+	if (side) {
+		char t[2] = { side, 0 };
+
+		(void)pill((uint8_t)(x - 13u), (uint8_t)(y + 1u), t, sel ? COLOR_BG : COLOR_RX, sel ? COLOR_RX : COLOR_BG, bg);
+	}
+}
+
 static void note(const char *t, uint16_t color)
 {
 	s_note = t;
@@ -292,93 +430,69 @@ static void side_title(char *b)
 	Put(Put(b, "SIDE "), s_side == 'B' ? "B ZONE" : "A ZONE");
 }
 
-/* "* 3 HILLS          12": the side's zone marked, the filled count at the right */
-static void row_text(char *b, unsigned zone, unsigned cur)
-{
-	char *p = b;
-
-	*p++ = zone == cur ? '*' : ' ';
-	*p++ = ' ';
-	*p++ = (char)('0' + zone / 10);       /* two digits, as the menu's and the channels' numbers */
-	*p++ = (char)('0' + zone % 10);
-	*p++ = ' ';
-	p = name_of(zone, p);
-	if (!zone)
-		return;
-	while (p < b + 18)
-		*p++ = ' ';
-	{
-		unsigned n = s_live[zone - 1];
-
-		*p++ = n > 99 ? (char)('0' + n / 100) : ' ';
-		*p++ = n > 9 ? (char)('0' + n / 10 % 10) : ' ';
-		*p++ = (char)('0' + n % 10);
-	}
-	*p = 0;
-}
-
+/* "[03] HILLS     [A] 12": the number in a badge, the side's own zone with the side's badge, the filled count at the
+ * right; a zone with no filled channel in gray */
 static void draw_list(bool full)
 {
-	char b[24], title[16];
+	char title[16], corner[8], name[14], num[3], cnt[4], *p;
 	unsigned cur = s_z->get(side_i());
 
 	side_title(title);
 	if (full)
 		Clear(title, "");
+	p = PutInt(corner, s_sel + 1);
+	*p++ = '/';
+	PutInt(p, s_rows);
+	UI_TitleBar(title, corner);
 	for (unsigned r = 0; r < ROWS; r++) {
-		unsigned i = s_top + r;
+		unsigned i = s_top + r, z;
 
 		if (i >= s_rows) {
-			Print((int)r, "", COLOR_TEXT);
+			list_row(r, 0, "", COLOR_TEXT, false, 0, "");
 			continue;
 		}
-		row_text(b, s_row[i], cur);
-		if (i == s_sel)
-			UI_PrintPadded(b, 2, (uint8_t)(16 + 11 * r), COLOR_TEXT, COLOR_ACCENT, 21);
-		else
-			Print((int)r, b, s_row[i] == cur ? COLOR_RX : s_row[i] && !s_live[s_row[i] - 1] ? COLOR_DIM : COLOR_TEXT);
+		z = s_row[i];
+		num[0] = (char)('0' + z / 10);
+		num[1] = (char)('0' + z % 10);
+		num[2] = 0;
+		name_of(z, name);
+		cnt[0] = 0;
+		if (z)
+			PutInt(cnt, s_live[z - 1]);
+		list_row(r, num, name, z && !s_live[z - 1] ? COLOR_DIM : COLOR_TEXT, i == s_sel, z == cur ? s_side : 0, cnt);
 	}
-	if (s_typed) {
-		char *p = Put(b, "GO TO ");
-		p = PutInt(p, s_typed);
-		Put(p, "_");
-		Print(9, b, COLOR_TEXT);
-	} else if (s_note)
-		Print(9, s_note, s_note_color);
+	if (s_typed)
+		typed_line(s_typed);
 	else
-		Print(9, s_zw ? "MENU USE  * ADD/EDIT" : "MENU ENTER  EXIT BACK", COLOR_DIM);
+		keys_line(s_zw ? "MENU USE|V/M CH|* EDIT" : "MENU USE|V/M CH");
 }
 
-static void message(const char *a, const char *b, const char *c, const char *d)
+static void message(const char *tag, uint16_t c, const char *b, const char *d, const char *e)
 {
 	char title[16];
 
 	side_title(title);
-	Clear(s_z ? title : "ZONES", "");
-	Print(2, a, COLOR_TEXT);
-	Print(4, b, COLOR_DIM);
-	Print(5, c, COLOR_DIM);
-	Print(6, d, COLOR_DIM);
+	Clear(s_z ? title : "ZONES+", "");
+	panel_msg(tag, c, b, d, e);
+	keys_line("EXIT LEAVE");
 }
 
 static void draw_state(void)
 {
 	if (!s_z)
-		message("NO ZONE SUPPORT", "IN THIS SYSTEM", "", "");
+		message("NO ZONE SUPPORT", COLOR_WARN, "IN THIS SYSTEM", "", "");
 	else if (!gAppsFlashOk)
-		message("NO FLASH", "", "", "");
+		message("NO FLASH", COLOR_TX, "", "", "");
 	else if (s_state == T_BAD)
-		message("ZONE TABLE IS BAD", "WRITE IT AGAIN", "WITH THE CPS OR", "CODEPLUG STUDIO");
+		message("ZONE TABLE IS BAD", COLOR_TX, "WRITE IT AGAIN", "WITH THE CPS OR", "CODEPLUG STUDIO");
 	else if (s_state == T_REFUSED)
-		message("THE RADIO HAS NOT", "TAKEN THIS TABLE", "RESTART IT", "");
+		message("NOT TAKEN", COLOR_WARN, "THE RADIO HAS NOT", "TAKEN THIS TABLE.", "RESTART IT");
 	else if (s_phase == P_READ)
-		message("READING CHANNELS", "", "", "");
+		message("READING CHANNELS", COLOR_ACCENT, "", "", "");
 	else if (s_zw)
-		message("NO ZONES YET", "* ADDS ONE", "", "");
+		message("NO ZONES YET", COLOR_ACCENT, "* ADDS ONE", "", "");
 	else
-		message("NO ZONES", "WRITE ZONES WITH THE", "CPS OR CODEPLUG", "STUDIO");
-	if (s_note)
-		Print(9, s_note, s_note_color);
+		message("NO ZONES", COLOR_DIM, "WRITE ZONES WITH THE", "CPS OR CODEPLUG", "STUDIO");
 }
 
 /* ------------------------------------------------------------------------------------------ a zone's channels */
@@ -406,7 +520,7 @@ static void follow_ch(void)
 		s_ctop = s_csel;
 		return;
 	}
-	while (n >= 0 && n != s_csel && k < ROWS - 1) {
+	while (n >= 0 && n != s_csel && k < CROWS - 1) {
 		int nx = next_ch(n, +1);
 		if (nx < 0 || nx <= n)
 			break;
@@ -415,7 +529,7 @@ static void follow_ch(void)
 	}
 	if (n != s_csel) {
 		int t = s_csel;
-		for (int i = 0; i < ROWS - 1; i++) {
+		for (int i = 0; i < CROWS - 1; i++) {
 			int p = next_ch(t, -1);
 			if (p < 0 || p >= t)
 				break;
@@ -449,58 +563,57 @@ static bool open_chans(unsigned zone)
 	return true;
 }
 
-static void ch_text(char *b, unsigned n, const Channel_t *c)
-{
-	char *p = b;
-	unsigned k = n + 1u;
-
-	*p++ = (char)('0' + k / 100u);
-	*p++ = (char)('0' + k / 10u % 10u);
-	*p++ = (char)('0' + k % 10u);
-	*p++ = ' ';
-	if (c->name[0]) {
-		for (int i = 0; i < 12 && c->name[i]; i++)
-			*p++ = c->name[i];
-		*p = 0;
-	} else
-		APPS_FormatMhz(p, c->rx);
-}
-
+/* "[012] CITY RPTR", or the frequency when the channel has no name; the chosen one's frequency large under the list */
 static void draw_chans(bool full)
 {
-	char b[24], title[16];
-	int n = s_ctop;
+	char      title[16], num[4], name[14], f[12];
+	int       n = s_ctop;
+	uint32_t  rx = 0;
+	uint16_t  t = tint();
 
 	name_of(s_czone, title);
 	if (full)
 		Clear(title, "");
-	for (unsigned r = 0; r < ROWS; r++) {
+	for (unsigned r = 0; r < CROWS; r++) {
 		Channel_t c;
+		unsigned  k;
 
 		if (n < 0 || !CHANNEL_Load((uint16_t)n, &c)) {
-			Print((int)r, "", COLOR_TEXT);
+			list_row(r, 0, "", COLOR_TEXT, false, 0, "");
 			n = -1;
 			continue;
 		}
-		ch_text(b, (unsigned)n, &c);
+		k = (unsigned)n + 1u;
+		num[0] = (char)('0' + k / 100u);
+		num[1] = (char)('0' + k / 10u % 10u);
+		num[2] = (char)('0' + k % 10u);
+		num[3] = 0;
+		if (c.name[0]) {
+			unsigned i = 0;
+
+			for (; i < 12 && c.name[i]; i++)
+				name[i] = c.name[i];
+			name[i] = 0;
+		} else
+			APPS_FormatMhz(name, c.rx);
 		if (n == s_csel)
-			UI_PrintPadded(b, 2, (uint8_t)(16 + 11 * r), COLOR_TEXT, COLOR_ACCENT, 21);
-		else
-			Print((int)r, b, COLOR_TEXT);
+			rx = c.rx;
+		list_row(r, num, name, COLOR_TEXT, n == s_csel, 0, "");
 		{
 			int nx = next_ch(n, +1);
 			n = nx > n ? nx : -1;
 		}
 	}
-	if (s_cdig) {
-		char *p = Put(b, "GO TO ");
-		p = PutInt(p, s_cnum);
-		Put(p, "_");
-		Print(9, b, COLOR_TEXT);
-	} else if (s_note)
-		Print(9, s_note, s_note_color);
+	box(0, 92, LCD_WIDTH, 22, t, COLOR_BG);
+	if (rx) {
+		APPS_FormatMhz(f, rx);
+		UI_PrintString(f, 4, 96, COLOR_TEXT, t, 2);
+		UI_PrintString("MHZ", 106, 103, COLOR_DIM, t, 1);
+	}
+	if (s_cdig)
+		typed_line(s_cnum);
 	else
-		Print(9, "MENU ENTER  EXIT BACK", COLOR_DIM);
+		keys_line("MENU USE|EXIT BACK");
 }
 
 /* MENU. On VFO, say so and set nothing. set false: the radio has not taken the table. */
@@ -690,54 +803,61 @@ static void open_act(void)
 
 static void draw_act(bool full)
 {
-	char b[24], t[16];
+	char t[16];
 
 	if (s_actz)
 		name_of(s_actz, t);
 	if (full)
-		Clear(s_actz ? t : "ZONES", "");
+		Clear(s_actz ? t : "ZONES+", "");
 	for (unsigned r = 0; r < 4u; r++) {
-		char *p = b;
+		const char *a;
 
 		if (r >= s_acts) {
-			Print((int)r, "", COLOR_TEXT);
+			list_row(r, 0, "", COLOR_TEXT, false, 0, "");
 			continue;
 		}
 		switch (s_actv[r]) {
-		case A_ADD:    Put(p, "ADD A ZONE"); break;
-		case A_RENAME: Put(p, "RENAME IT"); break;
-		case A_DELETE: Put(p, "DELETE IT"); break;
-		default:       Put(p, "UNDO LAST CHANGE"); break;
+		case A_ADD:    a = "ADD A ZONE"; break;
+		case A_RENAME: a = "RENAME IT"; break;
+		case A_DELETE: a = "DELETE IT"; break;
+		default:       a = "UNDO LAST CHANGE"; break;
 		}
-		if (r == s_act)
-			UI_PrintPadded(b, 2, (uint8_t)(16 + 11 * r), COLOR_TEXT, COLOR_ACCENT, 21);
-		else
-			Print((int)r, b, s_actv[r] == A_DELETE ? COLOR_WARN : COLOR_TEXT);
+		list_row(r, "", a, s_actv[r] == A_DELETE ? COLOR_WARN : COLOR_TEXT, r == s_act, 0, "");
 	}
-	if (s_actz) {
-		Print(5, "DELETING A ZONE KEEPS", COLOR_DIM);
-		Print(6, "ITS CHANNELS", COLOR_DIM);
+	if (full && s_actz) {
+		amber(64, "DELETING A ZONE KEEPS");
+		amber(74, "ITS CHANNELS");
 	}
-	Print(9, "MENU PICK  EXIT BACK", COLOR_DIM);
+	keys_line("MENU PICK|EXIT BACK");
+}
+
+/* a key in the help's badge and what it does */
+static void key_row(uint8_t y, const char *k, const char *w)
+{
+	(void)pill(2, y, k, mix(COLOR_BG, COLOR_ACCENT, 1, 4), COLOR_INFO, COLOR_BG);
+	UI_PrintString(w, 46, (uint8_t)(y + 1u), COLOR_TEXT, COLOR_BG, 1);
 }
 
 static void draw_name(bool full)
 {
-	char b[24];
-	char *p;
+	char     b[24];
+	uint16_t t = tint();
 
 	if (full) {
 		Clear(s_edit ? "RENAME ZONE" : "NEW ZONE", "");
-		Print(0, "ITS NAME, UP TO 12:", COLOR_DIM);
-		Print(5, "2-9 LETTERS  * DELETE", COLOR_DIM);
-		Print(6, "F ABC/123  UP/DN EDIT", COLOR_DIM);
-		Print(9, "MENU SAVE  EXIT BACK", COLOR_DIM);
+		box(0, 15, LCD_WIDTH, 36, t, COLOR_BG);
+		UI_PrintString("ITS NAME, UP TO 12", 4, 18, COLOR_DIM, t, 1);
+		key_row(60, "2-9", "LETTERS");
+		key_row(72, "*", "DELETE");
+		key_row(84, "F", "ABC / 123");
+		key_row(96, "UP/DN", "EDIT");
+		keys_line("MENU SAVE|EXIT BACK");
 	}
 	TEXT_Line(&s_te, b, 13);
-	Print(2, b, COLOR_TEXT);
-	p = Put(b, "TYPING ");
-	Put(p, TEXT_ModeName(&s_te));
-	Print(3, b, COLOR_INFO);
+	UI_PrintPadded(b, 4, 31, COLOR_TEXT, t, 13);
+	ST7735S_FillRect(84, 29, 42, 11, t);
+	(void)pill((uint8_t)(124u - 6u * slen(TEXT_ModeName(&s_te)) - 3u), 30, TEXT_ModeName(&s_te),
+	           mix(COLOR_BG, COLOR_ACCENT, 1, 4), COLOR_INFO, t);
 }
 
 static void draw_del(bool full)
@@ -751,11 +871,8 @@ static void draw_del(bool full)
 	*p++ = (char)('0' + s_actz % 10);
 	*p++ = ' ';
 	name_of(s_actz, p);
-	Print(1, b, COLOR_TEXT);
-	Print(3, "THE ZONE GOES. ITS", COLOR_DIM);
-	Print(4, "CHANNELS STAY IN THE", COLOR_DIM);
-	Print(5, "RADIO AS THEY ARE.", COLOR_DIM);
-	Print(9, "MENU DELETE EXIT KEEP", COLOR_WARN);
+	panel_msg(b, COLOR_WARN, "THE ZONE GOES. ITS", "CHANNELS STAY IN THE", "RADIO AS THEY ARE.");
+	keys_line("MENU DELETE|EXIT KEEP");
 }
 
 static void do_act(void)
