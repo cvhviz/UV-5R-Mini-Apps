@@ -28,6 +28,49 @@
 #include <stddef.h>
 #include "app/userapp.h"
 
+/* The colors THEME set. The Apps page builds an app with the default colors fixed in (ui/theme.h without
+ * THEME_DYNAMIC), so each color is asked of the system through the theme's feature table, as the system's own screens
+ * draw; the default when the system has no theme table. Clear and Print below fill with it too. */
+static uint16_t live_color(unsigned role, uint16_t d)
+{
+	const ThemeFeature_t *t = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 1u);
+
+	return t ? t->get(role) : d;
+}
+#undef COLOR_BG
+#undef COLOR_BAR
+#undef COLOR_TEXT
+#undef COLOR_DIM
+#undef COLOR_FAINT
+#undef COLOR_ACCENT
+#undef COLOR_INFO
+#undef COLOR_RX
+#undef COLOR_TX
+#undef COLOR_WARN
+#define COLOR_BG     live_color(THEME_BG, THEME_DEFAULT_BG)
+#define COLOR_BAR    live_color(THEME_BAR, THEME_DEFAULT_BAR)
+#define COLOR_TEXT   live_color(THEME_TEXT, THEME_DEFAULT_TEXT)
+#define COLOR_DIM    live_color(THEME_DIM, THEME_DEFAULT_DIM)
+#define COLOR_FAINT  live_color(THEME_FAINT, THEME_DEFAULT_FAINT)
+#define COLOR_ACCENT live_color(THEME_ACCENT, THEME_DEFAULT_ACCENT)
+#define COLOR_INFO   live_color(THEME_INFO, THEME_DEFAULT_INFO)
+#define COLOR_RX     live_color(THEME_RX, THEME_DEFAULT_RX)
+#define COLOR_TX     live_color(THEME_TX, THEME_DEFAULT_TX)
+#define COLOR_WARN   live_color(THEME_WARN, THEME_DEFAULT_WARN)
+
+static void live_clear(const char *title, const char *right)
+{
+	ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
+	UI_TitleBar(title, right);
+}
+
+static void __attribute__((unused)) live_print(int row, const char *text, uint16_t color)
+{
+	UI_PrintPadded(text, 2, (uint8_t)(16 + 11 * row), color, COLOR_BG, 21);
+}
+#define Clear(t, r)    live_clear(t, r)
+#define Print(r, t, c) live_print(r, t, c)
+
 #define APP_VERSION "1.4"
 
 enum { P_LIST = 0, P_PICK, P_PRESET, P_FONT, P_MSG };
@@ -179,25 +222,113 @@ static bool changed(void)
 }
 
 /* ---------------------------------------------------------------------------------------- the screens */
+/* The look of the system's FM RADIO and ABOUT screens: panels with cut corners, keys in badges, the bottom line's keys
+ * as accent badges with the last at the right. The app's own frames use the system's colors (COLOR_*), the mock and the
+ * swatches the working ones. */
+#define KEYS_Y 117u                          /* the bottom line of key badges */
+
+static uint16_t mix(uint16_t b, uint16_t a, unsigned num, unsigned den)
+{
+	unsigned r = (((b >> 11) & 31u) * (den - num) + ((a >> 11) & 31u) * num) / den;
+	unsigned g = (((b >> 5) & 63u) * (den - num) + ((a >> 5) & 63u) * num) / den;
+	unsigned l = ((b & 31u) * (den - num) + (a & 31u) * num) / den;
+
+	return (uint16_t)(r << 11 | g << 5 | l);
+}
+
+static unsigned slen(const char *s)
+{
+	unsigned n = 0;
+
+	while (s[n])
+		n++;
+	return n;
+}
+
+/* a box with its corners cut to the color around it */
+static void box(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t fill, uint16_t around)
+{
+	ST7735S_FillRect(x, y, w, h, fill);
+	ST7735S_FillRect(x, y, 1, 1, around);
+	ST7735S_FillRect((uint8_t)(x + w - 1), y, 1, 1, around);
+	ST7735S_FillRect(x, (uint8_t)(y + h - 1), 1, 1, around);
+	ST7735S_FillRect((uint8_t)(x + w - 1), (uint8_t)(y + h - 1), 1, 1, around);
+}
+
+/* a word in a badge; the x after it and a gap */
+static uint8_t pill(uint8_t x, uint8_t y, const char *t, uint16_t fill, uint16_t fg, uint16_t around)
+{
+	uint8_t w = (uint8_t)(6u * slen(t) + 3u);
+
+	box(x, y, w, 9, fill, around);
+	UI_PrintString(t, (uint8_t)(x + 2), (uint8_t)(y + 1), fg, fill, 1);
+	return (uint8_t)(x + w + 3u);
+}
+
+/* The bottom line: "MENU TAKE|EXIT BACK", each a key and its word; '_' in a key is a space ("ANY_KEY"). The last of
+ * several is at the right. */
+static void keys_line(const char *s)
+{
+	uint8_t x = 1;
+
+	ST7735S_FillRect(0, KEYS_Y - 1u, LCD_WIDTH, 11, COLOR_BG);
+	while (*s) {
+		char     k[10], w[12];
+		unsigned n = 0, m = 0;
+
+		while (*s && *s != ' ' && *s != '|' && n < sizeof k - 1u) {
+			k[n++] = *s == '_' ? ' ' : *s;
+			s++;
+		}
+		k[n] = 0;
+		while (*s == ' ')
+			s++;
+		while (*s && *s != '|' && m < sizeof w - 1u)
+			w[m++] = *s++;
+		w[m] = 0;
+		if (*s == '|')
+			s++;
+		if (!*s && x > 1u)
+			x = (uint8_t)(LCD_WIDTH - 6u * (n + m) - 5u);
+		x = (uint8_t)(pill(x, KEYS_Y, k, COLOR_ACCENT, COLOR_BG, COLOR_BG) - 1u);
+		UI_PrintString(w, x, (uint8_t)(KEYS_Y + 1u), COLOR_DIM, COLOR_BG, 1);
+		x = (uint8_t)(x + 6u * m + 5u);
+	}
+}
+
+/* a message in a panel: its first line as a colored tag, the rest under it */
+static void panel_msg(const char *tag, uint16_t c, const char *a, const char *b, const char *d)
+{
+	uint16_t tint = mix(COLOR_BG, COLOR_ACCENT, 1, 6);
+	uint8_t  x = (uint8_t)((LCD_WIDTH - (6u * slen(tag) + 3u)) / 2u);
+
+	box(0, 16, LCD_WIDTH, 56, tint, COLOR_BG);
+	(void)pill(x, 21, tag, c, COLOR_BG, tint);
+	UI_PrintString(a, 4, 36, COLOR_TEXT, tint, 1);
+	UI_PrintString(b, 4, 46, COLOR_TEXT, tint, 1);
+	UI_PrintString(d, 4, 56, COLOR_TEXT, tint, 1);
+}
+
 static void draw_preview(void)
 {
 	static const uint8_t bars[4] = { 3, 5, 6, 7 };
+	const uint16_t bg = s_work[THEME_BG];
 
-	/* the mock's own background, then the main screen's parts in the working colors */
-	ST7735S_FillRect(0, PREVIEW_Y, LCD_WIDTH, LCD_HEIGHT - PREVIEW_Y, s_work[THEME_BG]);
-	ST7735S_FillRect(0, PREVIEW_Y, LCD_WIDTH, 9, s_work[THEME_BAR]);
-	UI_PrintString("SIDE A", 3, PREVIEW_Y, s_work[THEME_TEXT], s_work[THEME_BAR], 1);
-	ST7735S_FillRect(2, 102, 11, 13, s_work[THEME_ACCENT]);
-	UI_PrintString("A", 4, 104, s_work[THEME_BG], s_work[THEME_ACCENT], 1);
-	UI_PrintString("145.500", 16, 100, s_work[THEME_TEXT], s_work[THEME_BG], 2);
+	/* the mock, in a panel of its own background: the main screen's parts in the working colors */
+	ST7735S_FillRect(0, PREVIEW_Y, LCD_WIDTH, LCD_HEIGHT - PREVIEW_Y, COLOR_BG);
+	box(0, (uint8_t)(PREVIEW_Y + 1u), LCD_WIDTH, (uint8_t)(LCD_HEIGHT - PREVIEW_Y - 1u), bg, COLOR_BG);
+	box(0, (uint8_t)(PREVIEW_Y + 1u), LCD_WIDTH, 9, s_work[THEME_BAR], COLOR_BG);
+	UI_PrintString("SIDE A", 3, (uint8_t)(PREVIEW_Y + 2u), s_work[THEME_TEXT], s_work[THEME_BAR], 1);
+	box(2, 102, 11, 12, s_work[THEME_ACCENT], bg);
+	UI_PrintString("A", 5, 104, bg, s_work[THEME_ACCENT], 1);
+	UI_PrintString("145.500", 16, 100, s_work[THEME_TEXT], bg, 2);
 	for (unsigned i = 0; i < 4; i++)
 		ST7735S_FillRect((uint8_t)(114 + 4 * i), (uint8_t)(116 - bars[i]), 2, bars[i], s_work[THEME_FAINT]);
-	UI_PrintString("146.940", 2, 116, s_work[THEME_DIM], s_work[THEME_BG], 1);
-	ST7735S_FillRect(46, 116, 18, 8, s_work[THEME_INFO]);
-	UI_PrintString("FM", 48, 116, s_work[THEME_BG], s_work[THEME_INFO], 1);
-	UI_PrintString("RX", 66, 116, s_work[THEME_RX], s_work[THEME_BG], 1);
-	UI_PrintString("TX", 80, 116, s_work[THEME_TX], s_work[THEME_BG], 1);
-	UI_PrintString("WARN", 94, 116, s_work[THEME_WARN], s_work[THEME_BG], 1);
+	UI_PrintString("146.940", 2, 117, s_work[THEME_DIM], bg, 1);
+	(void)pill(46, 116, "FM", s_work[THEME_INFO], bg, bg);
+	UI_PrintString("RX", 66, 117, s_work[THEME_RX], bg, 1);
+	UI_PrintString("TX", 80, 117, s_work[THEME_TX], bg, 1);
+	UI_PrintString("WARN", 96, 117, s_work[THEME_WARN], bg, 1);
 }
 
 static void draw_list(bool full)
@@ -209,11 +340,12 @@ static void draw_list(bool full)
 		bool     sel = r == s_sel;
 		uint16_t bg = sel ? COLOR_ACCENT : COLOR_BG;
 
+		ST7735S_FillRect(0, y, 100, ROW_H, COLOR_BG);
 		if (sel)
-			ST7735S_FillRect(0, y, 100, ROW_H, COLOR_ACCENT);
-		UI_PrintPadded(s_roles[r], 2, y, COLOR_TEXT, bg, 16);
-		ST7735S_FillRect(100, y, 28, ROW_H, COLOR_DIM);
-		ST7735S_FillRect(101, (uint8_t)(y + 1), 26, (uint8_t)(ROW_H - 2), s_work[r]);
+			box(0, y, 100, ROW_H, COLOR_ACCENT, COLOR_BG);
+		UI_PrintPadded(s_roles[r], 3, y, COLOR_TEXT, bg, 16);
+		box(102, y, 25, (uint8_t)(ROW_H - 1u), mix(COLOR_BG, COLOR_TEXT, 1, 4), COLOR_BG);   /* a rim, for a dark color */
+		ST7735S_FillRect(103, (uint8_t)(y + 1), 23, (uint8_t)(ROW_H - 3), s_work[r]);
 	}
 	draw_preview();
 }
@@ -222,65 +354,66 @@ static void draw_pick(bool full)
 {
 	uint8_t x, y;
 
-	if (full)
+	if (full) {
 		Clear(s_roles[s_sel], "PICK");
+		UI_PrintString("4 6 UP/DN MOVE", 2, 103, COLOR_DIM, COLOR_BG, 1);
+		keys_line("MENU TAKE|EXIT BACK");
+	}
 	for (unsigned i = 0; i < SWATCHES; i++) {
 		x = (uint8_t)(16 + 16 * (i % GRID_X));
-		y = (uint8_t)(20 + 16 * (i / GRID_X));
+		y = (uint8_t)(18 + 16 * (i / GRID_X));
 		ST7735S_FillRect(x, y, 16, 16, COLOR_BG);
-		ST7735S_FillRect((uint8_t)(x + 1), (uint8_t)(y + 1), 14, 14, s_palette[i]);
+		box((uint8_t)(x + 1), (uint8_t)(y + 1), 14, 14, s_palette[i], COLOR_BG);
 	}
 	x = (uint8_t)(16 + 16 * (s_pick % GRID_X));
-	y = (uint8_t)(20 + 16 * (s_pick / GRID_X));
-	ST7735S_FillRect(x, y, 16, 1, RGB565(255, 255, 255));
-	ST7735S_FillRect(x, (uint8_t)(y + 15), 16, 1, RGB565(255, 255, 255));
-	ST7735S_FillRect(x, y, 1, 16, RGB565(255, 255, 255));
-	ST7735S_FillRect((uint8_t)(x + 15), y, 1, 16, RGB565(255, 255, 255));
-	Print(8, "4 6 UP/DN MOVE", COLOR_DIM);
-	Print(9, "MENU TAKE  EXIT BACK", COLOR_DIM);
+	y = (uint8_t)(18 + 16 * (s_pick / GRID_X));
+	ST7735S_FillRect(x, y, 16, 2, RGB565(255, 255, 255));
+	ST7735S_FillRect(x, (uint8_t)(y + 14), 16, 2, RGB565(255, 255, 255));
+	ST7735S_FillRect(x, y, 2, 16, RGB565(255, 255, 255));
+	ST7735S_FillRect((uint8_t)(x + 14), y, 2, 16, RGB565(255, 255, 255));
 }
 
 static void draw_preset(bool full)
 {
-	static const uint8_t shown[4] = { THEME_BG, THEME_TEXT, THEME_ACCENT, THEME_WARN };   /* the four mini swatches */
+	static const uint8_t shown[4] = { THEME_BG, THEME_TEXT, THEME_ACCENT, THEME_WARN };   /* the four chips */
 
-	if (full)
+	if (full) {
 		Clear("PRESETS", "");
+		keys_line("MENU USE|EXIT BACK");
+	}
 	for (unsigned p = 0; p < PRESETS; p++) {
-		uint8_t  y = (uint8_t)(16 + 11 * p);
+		uint8_t  y = (uint8_t)(14 + 13 * p);
 		bool     sel = p == s_presel;
 		uint16_t bg = sel ? COLOR_ACCENT : COLOR_BG;
+		uint16_t rim = mix(COLOR_BG, COLOR_TEXT, 1, 4);
 
+		ST7735S_FillRect(0, y, LCD_WIDTH, 12, COLOR_BG);
 		if (sel)
-			ST7735S_FillRect(0, y, 82, 10, COLOR_ACCENT);
-		UI_PrintPadded(s_preset_names[p], 2, y, COLOR_TEXT, bg, 13);
+			box(0, y, LCD_WIDTH, 12, COLOR_ACCENT, COLOR_BG);
+		UI_PrintPadded(s_preset_names[p], 3, (uint8_t)(y + 2), COLOR_TEXT, bg, 13);
+		box(80, (uint8_t)(y + 2), 46, 8, rim, bg);   /* the four colors on a rim, so a dark one shows */
 		for (unsigned k = 0; k < 4; k++)
-			ST7735S_FillRect((uint8_t)(84 + 11 * k), (uint8_t)(y + 1), 10, 8, s_presets[p][shown[k]]);
+			ST7735S_FillRect((uint8_t)(81 + 11 * k), (uint8_t)(y + 3), 11, 6, s_presets[p][shown[k]]);
 	}
-	Print(7, "UP/DN MOVE", COLOR_DIM);
-	Print(8, "MENU USE  EXIT BACK", COLOR_DIM);
 }
 
 static void draw_msg(bool full)
 {
 	const char *const *m = s_msgs[s_msg];
+	uint16_t c = s_msg == M_DARK || s_msg == M_BUSY ? COLOR_TX : s_msg == M_UNSAVED ? COLOR_WARN : COLOR_RX;
 
-	if (full)
-		Clear("THEME", "");
-	Print(2, m[0], COLOR_TEXT);
-	Print(4, m[1], COLOR_DIM);
-	Print(5, m[2], COLOR_DIM);
-	Print(6, m[3], COLOR_DIM);
-	Print(8, "ANY KEY  BACK", COLOR_DIM);
-	Print(9, "EXIT  LEAVE", COLOR_DIM);
+	if (!full)
+		return;
+	Clear("THEME", "");
+	panel_msg(m[0], c, m[1], m[2], m[3]);
+	keys_line("MENU BACK|EXIT LEAVE");
 }
 
 static void draw_none(void)
 {
 	Clear("THEME", "");
-	Print(3, "NEEDS A NEWER SYSTEM", COLOR_TEXT);
-	Print(6, "UPDATE THE RADIO", COLOR_DIM);
-	Print(9, "EXIT  LEAVE", COLOR_DIM);
+	panel_msg("NEEDS A NEWER SYSTEM", COLOR_WARN, "", "UPDATE THE RADIO", "");
+	keys_line("EXIT LEAVE");
 }
 
 enum { SLOT_OK = 0, SLOT_EMPTY, SLOT_TOO_BIG };
@@ -338,51 +471,66 @@ static void font_row(uint8_t slot, uint8_t y, bool sel)
 	uint8_t  w = 0, h = 0, st = slot_state(slot);
 	uint16_t bg = sel ? COLOR_ACCENT : COLOR_BG;
 
-	ST7735S_FillRect(0, y, LCD_WIDTH, ROW_H, bg);   /* the row is cleared too, so a moved bar leaves nothing */
+	ST7735S_FillRect(0, y, LCD_WIDTH, 12, COLOR_BG);   /* the row is cleared too, so a moved bar leaves nothing */
+	if (sel)
+		box(0, y, LCD_WIDTH, 12, COLOR_ACCENT, COLOR_BG);
 	if (slot == 0) {
-		UI_PrintPadded("BUILT-IN", 2, y, COLOR_TEXT, bg, 20);
+		UI_PrintPadded("BUILT-IN", 3, (uint8_t)(y + 2), COLOR_TEXT, bg, 13);
 		return;
 	}
 	if (st != SLOT_OK) {
-		UI_PrintPadded(st == SLOT_EMPTY ? "EMPTY" : "TOO BIG", 2, y, COLOR_DIM, bg, 20);
+		UI_PrintPadded(st == SLOT_EMPTY ? "EMPTY" : "TOO BIG", 3, (uint8_t)(y + 2), COLOR_DIM, bg, 13);
 		return;
 	}
 	s_t->font_info(slot, name, &w, &h);
 	for (char *p = name; *p; p++)             /* the radio's own font has no small letters */
 		if (*p >= 'a' && *p <= 'z')
 			*p = (char)(*p - 'a' + 'A');
-	UI_PrintPadded(name, 2, y, COLOR_TEXT, bg, 13);
-	if (w) {
+	UI_PrintPadded(name, 3, (uint8_t)(y + 2), COLOR_TEXT, bg, 13);
+	if (w) {                                  /* its size as a tag at the right */
 		o = PutInt(t, w);
 		*o++ = 'X';
 		o = PutInt(o, h);
-		UI_PrintString(t, 98, y, COLOR_DIM, bg, 1);
+		*o = 0;
+		(void)pill((uint8_t)(LCD_WIDTH - 6u * slen(t) - 5u), (uint8_t)(y + 1), t, mix(COLOR_BG, COLOR_ACCENT, 1, 4),
+		           COLOR_INFO, bg);
 	}
+}
+
+/* what the choice is for, as two tags: the one chosen in the accent */
+static void font_targets(void)
+{
+	uint16_t off = mix(COLOR_BG, COLOR_ACCENT, 1, 4);
+	uint8_t  x;
+
+	ST7735S_FillRect(0, 13, LCD_WIDTH, 11, COLOR_BG);
+	UI_PrintString("4/6", 3, 15, COLOR_DIM, COLOR_BG, 1);
+	x = pill(26, 14, "NAME", s_ftarget == T_NAME ? COLOR_ACCENT : off, s_ftarget == T_NAME ? COLOR_BG : COLOR_DIM, COLOR_BG);
+	(void)pill(x, 14, "MENUS", s_ftarget == T_MENUS ? COLOR_ACCENT : off, s_ftarget == T_MENUS ? COLOR_BG : COLOR_DIM,
+	           COLOR_BG);
 }
 
 static void draw_font(bool full)
 {
 	if (!s_fonts) {
 		Clear("FONT", "");
-		Print(3, "NEEDS A NEWER SYSTEM", COLOR_TEXT);
-		Print(6, "UPDATE THE RADIO", COLOR_DIM);
-		Print(9, "EXIT  BACK", COLOR_DIM);
+		panel_msg("NEEDS A NEWER SYSTEM", COLOR_WARN, "", "UPDATE THE RADIO", "");
+		keys_line("EXIT BACK");
 		return;
 	}
-	if (full)
-		Clear(s_ftarget == T_MENUS ? "MENUS" : "NAME", "");   /* the title says what the choice is for */
+	if (full) {
+		Clear("FONT", s_ftarget == T_MENUS ? "MENUS" : "NAME");   /* the title says what the choice is for */
+		keys_line("MENU USE|EXIT BACK");
+	}
+	font_targets();
 	if (!s_sysfonts && s_ftarget == T_MENUS) {                 /* revision 2: the name's font only */
-		Print(3, "NEEDS A NEWER SYSTEM", COLOR_TEXT);
-		Print(6, "UPDATE THE RADIO", COLOR_DIM);
-		Print(9, "4/6 CHOOSE NAME   EXIT BACK", COLOR_DIM);
+		ST7735S_FillRect(0, 26, LCD_WIDTH, 88, COLOR_BG);
+		UI_PrintString("NEEDS A NEWER SYSTEM", 3, 40, COLOR_WARN, COLOR_BG, 1);
+		UI_PrintString("UPDATE THE RADIO", 3, 52, COLOR_DIM, COLOR_BG, 1);
 		return;
 	}
 	for (unsigned slot = 0; slot < 3; slot++)
-		font_row((uint8_t)slot, (uint8_t)(ROW_TOP + ROW_H * slot), slot == s_fontsel);
-	Print(5, "4/6     NAME/MENUS", COLOR_DIM);
-	Print(6, "UP/DN   MOVE", COLOR_DIM);
-	Print(7, "MENU/2  USE", COLOR_DIM);
-	Print(8, "EXIT    BACK", COLOR_DIM);
+		font_row((uint8_t)slot, (uint8_t)(28 + 14 * slot), slot == s_fontsel);
 }
 
 /* ---------------------------------------------------------------------------------------- writing */

@@ -21,7 +21,50 @@
 #include "driver/extflash.h"
 #include "app/scratch.h"
 
-#define APP_VERSION "2.2"
+/* The colors THEME set. The Apps page builds an app with the default colors fixed in (ui/theme.h without
+ * THEME_DYNAMIC), so each color is asked of the system through the theme's feature table, as the system's own screens
+ * draw; the default when the system has no theme table. Clear and Print below fill with it too. */
+static uint16_t live_color(unsigned role, uint16_t d)
+{
+	const ThemeFeature_t *t = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 1u);
+
+	return t ? t->get(role) : d;
+}
+#undef COLOR_BG
+#undef COLOR_BAR
+#undef COLOR_TEXT
+#undef COLOR_DIM
+#undef COLOR_FAINT
+#undef COLOR_ACCENT
+#undef COLOR_INFO
+#undef COLOR_RX
+#undef COLOR_TX
+#undef COLOR_WARN
+#define COLOR_BG     live_color(THEME_BG, THEME_DEFAULT_BG)
+#define COLOR_BAR    live_color(THEME_BAR, THEME_DEFAULT_BAR)
+#define COLOR_TEXT   live_color(THEME_TEXT, THEME_DEFAULT_TEXT)
+#define COLOR_DIM    live_color(THEME_DIM, THEME_DEFAULT_DIM)
+#define COLOR_FAINT  live_color(THEME_FAINT, THEME_DEFAULT_FAINT)
+#define COLOR_ACCENT live_color(THEME_ACCENT, THEME_DEFAULT_ACCENT)
+#define COLOR_INFO   live_color(THEME_INFO, THEME_DEFAULT_INFO)
+#define COLOR_RX     live_color(THEME_RX, THEME_DEFAULT_RX)
+#define COLOR_TX     live_color(THEME_TX, THEME_DEFAULT_TX)
+#define COLOR_WARN   live_color(THEME_WARN, THEME_DEFAULT_WARN)
+
+static void live_clear(const char *title, const char *right)
+{
+	ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
+	UI_TitleBar(title, right);
+}
+
+static void __attribute__((unused)) live_print(int row, const char *text, uint16_t color)
+{
+	UI_PrintPadded(text, 2, (uint8_t)(16 + 11 * row), color, COLOR_BG, 21);
+}
+#define Clear(t, r)    live_clear(t, r)
+#define Print(r, t, c) live_print(r, t, c)
+
+#define APP_VERSION "2.3"
 
 #define SLOTS   999u
 #define MAXZ    24u

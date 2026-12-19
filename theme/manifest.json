@@ -8,6 +8,6 @@
   "system": "1.0.25",
   "source": "theme.c",
   "picture": "theme.png",
-  "news": "1.4: a NEON preset, glowing colors on purple-black. 1.3: the Default preset has a brighter gray for the side not in use. 1.2: the FONT screen's MENUS target sets the font of the menus and settings, which needs a 6 x 8 font; 4 and 6 choose NAME or MENUS. 1.1: key 4 opens FONT, the built-in font or one of the two slots the Tools page fills.",
+  "news": "1.4: a NEON preset, glowing colors on purple-black. The screens in the system's look: rows and swatches on rounded panels, the keys as badges, messages in a panel. Its own screens follow the colors set. 1.3: the Default preset has a brighter gray for the side not in use. 1.2: the FONT screen's MENUS target sets the font of the menus and settings, which needs a 6 x 8 font; 4 and 6 choose NAME or MENUS. 1.1: key 4 opens FONT, the built-in font or one of the two slots the Tools page fills.",
   "warning": "Hold EXIT while switching on to get the default colors back."
 }
