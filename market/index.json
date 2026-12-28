@@ -1,8 +1,8 @@
 {
  "versions": [
   {
-   "sha": "bandit-1.21",
-   "name": "Bandit 1.21",
+   "sha": "bandit-1.18-and-later",
+   "name": "Bandit 1.18 and later",
    "date": "2026-12-28",
    "layout": 4,
    "api": 65748,
@@ -107,9 +107,9 @@
     },
     {
      "name": "TEXT",
-     "sum": 3588892789,
-     "size": 8052,
-     "crc": 1348055579,
+     "sum": 3300491795,
+     "size": 11408,
+     "crc": 3541143382,
      "api": 65748,
      "file": "x-text.bin"
     }
