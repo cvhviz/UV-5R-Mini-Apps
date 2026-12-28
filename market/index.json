@@ -8,17 +8,6 @@
    "api": 65748,
    "apps": [
     {
-     "at": 31793152,
-     "id": 1,
-     "flags": 4,
-     "room": 2048,
-     "size": 1920,
-     "crc": 400729908,
-     "api": 65745,
-     "ver": 266,
-     "name": "WEATHER"
-    },
-    {
      "at": 31795200,
      "id": 2,
      "flags": 4,
@@ -112,6 +101,46 @@
      "crc": 3541143382,
      "api": 65748,
      "file": "x-text.bin"
+    },
+    {
+     "name": "MARINE",
+     "sum": 3689944796,
+     "size": 1628,
+     "crc": 1893988943,
+     "api": 65748,
+     "file": "x-marine.bin"
+    },
+    {
+     "name": "SAT",
+     "sum": 3802097582,
+     "size": 4224,
+     "crc": 643169819,
+     "api": 65748,
+     "file": "x-sat.bin"
+    },
+    {
+     "name": "LOGBOOK",
+     "sum": 4226650898,
+     "size": 14176,
+     "crc": 291677462,
+     "api": 65748,
+     "file": "x-logbook.bin"
+    },
+    {
+     "name": "RANGE",
+     "sum": 2538234735,
+     "size": 9504,
+     "crc": 890733246,
+     "api": 65748,
+     "file": "x-range.bin"
+    },
+    {
+     "name": "WX ALERT",
+     "sum": 442649902,
+     "size": 15600,
+     "crc": 2918114106,
+     "api": 65748,
+     "file": "x-same.bin"
     }
    ],
    "release": true
