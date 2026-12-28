@@ -1,0 +1,120 @@
+{
+ "versions": [
+  {
+   "sha": "bandit-1.21",
+   "name": "Bandit 1.21",
+   "date": "2026-12-28",
+   "layout": 4,
+   "api": 65748,
+   "apps": [
+    {
+     "at": 31793152,
+     "id": 1,
+     "flags": 4,
+     "room": 2048,
+     "size": 1920,
+     "crc": 400729908,
+     "api": 65745,
+     "ver": 266,
+     "name": "WEATHER"
+    },
+    {
+     "at": 31795200,
+     "id": 2,
+     "flags": 4,
+     "room": 2048,
+     "size": 1252,
+     "crc": 1133540724,
+     "api": 65661,
+     "ver": 260,
+     "name": "HEARD"
+    },
+    {
+     "at": 31797248,
+     "id": 18,
+     "flags": 6,
+     "room": 2048,
+     "size": 1128,
+     "crc": 1825045215,
+     "api": 65661,
+     "ver": 259,
+     "name": "SYSTEM INFO"
+    },
+    {
+     "at": 31801344,
+     "id": 44,
+     "flags": 4,
+     "room": 8192,
+     "size": 7532,
+     "crc": 1113753977,
+     "api": 65745,
+     "ver": 514,
+     "name": "CHANNELS"
+    },
+    {
+     "at": 31834112,
+     "id": 43,
+     "flags": 4,
+     "room": 24576,
+     "size": 20776,
+     "crc": 663302325,
+     "api": 65745,
+     "ver": 271,
+     "name": "SDR"
+    },
+    {
+     "at": 31858688,
+     "id": 42,
+     "flags": 4,
+     "room": 8192,
+     "size": 5336,
+     "crc": 2526830734,
+     "api": 65745,
+     "ver": 264,
+     "name": "THEME"
+    },
+    {
+     "at": 31866880,
+     "id": 41,
+     "flags": 4,
+     "room": 8192,
+     "size": 7848,
+     "crc": 3617751871,
+     "api": 65745,
+     "ver": 523,
+     "name": "BANKS"
+    },
+    {
+     "at": 31875072,
+     "id": 0,
+     "flags": 0,
+     "room": 12288,
+     "size": 11856,
+     "crc": 1272509319,
+     "api": 65745,
+     "ver": 530,
+     "name": "FM RADIO"
+    }
+   ],
+   "extra": [
+    {
+     "name": "SDR",
+     "sum": 1564316419,
+     "size": 21092,
+     "crc": 1054046097,
+     "api": 65748,
+     "file": "x-sdr.bin"
+    },
+    {
+     "name": "TEXT",
+     "sum": 3588892789,
+     "size": 8052,
+     "crc": 1348055579,
+     "api": 65748,
+     "file": "x-text.bin"
+    }
+   ],
+   "release": true
+  }
+ ]
+}
