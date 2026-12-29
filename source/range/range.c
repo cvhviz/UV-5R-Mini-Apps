@@ -22,7 +22,7 @@
 #include "module/feature.h"
 #include "rangepkt.h"
 
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.2"
 /* #define RANGE_DEBUG 1: more "#range" events (SYNC, TIMEOUT, GOT), for the emulator */
 
 /* ------------------------------------------------------------------ the modem (TEXT's 5RM values, RANGE's sync) */
@@ -1056,5 +1056,5 @@ static AppsResult_t tick(bool full)
 static bool own_rx(void) { return true; }   /* the receiver is the app's: no call over it, no dual watch */
 
 USER_APP_FULL("RANGE", enter, key, tick, leave, false, true,
-	"MENU  LEAD/ECHO\nUP/DN  INTERVAL\n1  BEEP ON/OFF\n2  SPEAKER\n0  CLEAR\nEXIT  LEAVE\n"
-	"BOTH RADIOS ON ONE\nSIMPLEX FREQUENCY.\nTHE RADIO NAME IS\nYOUR CALL SIGN. LEAD\nPINGS, ECHO ANSWERS", own_rx);
+	"MENU  LEAD/ECHO\nUP/DN  INTERVAL\n1  BEEP\n2  SPEAKER\n0  CLEAR\nEXIT  LEAVE\nTO START:\n"
+	"SET BOTH RADIOS TO ONE SIMPLEX FREQUENCY.\nLEAD PINGS, ECHO ANSWERS.\nTHE RADIO NAME IS YOUR CALL SIGN.", own_rx);

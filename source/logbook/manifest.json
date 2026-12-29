@@ -1,7 +1,7 @@
 {
   "name": "LOGBOOK",
   "title": "Logbook",
-  "version": "1.2",
+  "version": "1.3",
   "category": "Tools",
   "author": "@cvhviz",
   "description": "A log of your contacts, kept in the radio. MENU starts one: type the call sign, then a name (filled in from the last contact with that call, if it had one). The frequency and mode come from the radio's active side, the reports default to 59, a short note is optional, and the time is UTC from the radio's clock. MENU three times after the call saves it. The list is newest first with the name beside the call, a call worked on the same band in the last 24 hours is marked DUPE, and an entry can be opened or deleted. Up to 127 contacts, or 99 if all have names; when full it says so and takes no more. The clock is the radio's: Bandit Control sets it over the cable, or type the UTC time with 0. It lasts until the radio is switched off; when it is not set, LOGBOOK opens on the set-time screen with the last date filled in. The radio does not go to sleep while LOGBOOK is open. Bandit Control can read the log over the cable (!app log). In Bandit's look, with your theme's colors. Tried in the emulator, not yet on a radio.",
@@ -12,5 +12,5 @@
     "logcore.h"
   ],
   "picture": "logbook.png",
-  "news": "1.2: the look matched to the system's: the chosen row in the system's color, labels and times in light blue, the DUPE badge clear of the time. 1.1: a name with each contact, filled in from the last contact with the same call. Times come from the radio's clock (Bandit 1.25), so they are kept after the app is left; when the clock is not set, the app opens on the set-time screen with the last date filled in. The radio stays awake while the app is open. A 1.0 log is updated when it is opened, every contact kept. On the cable, each log line ends with name|note. 1.0: the first version."
+  "news": "1.3: Shorter, clearer key help (hold EXIT). 1.2: the look matched to the system's: the chosen row in the system's color, labels and times in light blue, the DUPE badge clear of the time. 1.1: a name with each contact, filled in from the last contact with the same call. Times come from the radio's clock (Bandit 1.25), so they are kept after the app is left; when the clock is not set, the app opens on the set-time screen with the last date filled in. The radio stays awake while the app is open. A 1.0 log is updated when it is opened, every contact kept. On the cable, each log line ends with name|note. 1.0: the first version."
 }

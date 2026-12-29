@@ -1,0 +1,13 @@
+{
+  "name": "MARINE",
+  "title": "Marine",
+  "version": "1.4",
+  "category": "Listen",
+  "description": "The marine channels, ship and coast side. Receive only.",
+  "system": "1.0.18",
+  "id": 21,
+  "source": "marine.c",
+  "picture": "marine.png",
+  "news": "1.4: a squelch (MENU). Bandit's look.",
+  "author": "@MegaTheLEGEND"
+}
