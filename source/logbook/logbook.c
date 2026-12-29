@@ -26,7 +26,7 @@
 #include "app/monitor.h"
 #include "logcore.h"
 
-#define APP_VERSION "1.1"
+#define APP_VERSION "1.2"
 #define APP_AUTHOR  "@cvhviz"
 #define APP_SYSTEM  "1.0.24"
 
@@ -135,7 +135,7 @@ static bool clock_set(uint32_t t)
 }
 
 /* ------------------------------------------------------------------ the look (TEXT 2.1's) */
-static uint16_t C[THEME_COUNT + 1u];
+static uint16_t C[THEME_COUNT + 2u];
 #define K_BG     C[THEME_BG]
 #define K_BAR    C[THEME_BAR]
 #define K_TEXT   C[THEME_TEXT]
@@ -148,6 +148,7 @@ static uint16_t C[THEME_COUNT + 1u];
 #define K_WARN   C[THEME_WARN]
 #define K_SOFT   C[THEME_COUNT]          /* small text that says something: INFO a quarter of the way to TEXT */
 
+#define K_SEL    C[THEME_COUNT + 1u]     /* a chosen row: the system's (island.c raised) */
 static const ThemeFeature_t *s_tags;     /* revision 4: the system's badges; 0: this app's */
 static const ThemeFeature_t *s_keys;     /* revision 5: the system's key line; 0: words */
 
@@ -169,6 +170,7 @@ static void palette(void)
 	for (unsigned i = 0; i < THEME_COUNT; i++)
 		C[i] = t && t->size >= 8u && t->get ? t->get(i) : DEF[i];
 	K_SOFT = THEME_Mix(K_INFO, K_TEXT, 1, 4);
+	K_SEL = THEME_Mix(THEME_Mix(K_BG, K_ACCENT, 1, 8), K_TEXT, 1, 4);
 	s_tags = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 4u);
 	s_keys = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 5u);
 	if (s_tags && (s_tags->size < offsetof(ThemeFeature_t, keys) || !s_tags->tag || !s_tags->tag_w))
@@ -326,7 +328,7 @@ static void clock_text(char *b)
 static void list_info(void)
 {
 	char l[22], r[12];
-	uint16_t rc = K_DIM;
+	uint16_t rc = K_SOFT;
 	unsigned left = room();             /* with names: never more than there is */
 
 	if (now())                           /* the time alone, so the room fits beside it */
@@ -341,7 +343,7 @@ static void list_info(void)
 		LB_Put(r, "SAVING"), rc = K_WARN;
 	else {
 		LB_Put(LB_Uint(r, left), " LEFT");
-		rc = left <= 10u ? K_WARN : K_DIM;
+		rc = left <= 10u ? K_WARN : K_SOFT;
 	}
 	info_line(l, now() ? K_SOFT : K_WARN, r, rc);
 }
@@ -357,7 +359,7 @@ static void draw_row(unsigned i, uint8_t y)
 	LbEntry_t e;
 	char b[22], *o;
 	bool on = i == S.sel;
-	uint16_t bg = on ? THEME_Mix(K_BG, K_ACCENT, 3, 4) : K_BG;
+	uint16_t bg = on ? K_SEL : K_BG;
 	unsigned r = rec_at(i);
 
 	LB_Get(K->rec, r, &e);
@@ -369,7 +371,7 @@ static void draw_row(unsigned i, uint8_t y)
 		ST7735S_FillRect(2, (uint8_t)(y + ROW_H - 3u), 1, 1, K_BG);
 		ST7735S_FillRect((uint8_t)(LCD_WIDTH - 3u), (uint8_t)(y + ROW_H - 3u), 1, 1, K_BG);
 	}
-	text(e.call, 5, (uint8_t)(y + 2u), K_TEXT, bg);
+	text(e.call, 5, (uint8_t)(y + 1u), K_TEXT, bg);
 	if (e.name[0]) {                     /* beside the call, as much as fits before the time */
 		unsigned x = 5u + 6u * len_of(e.call) + 6u, fit = x < 92u ? (92u - x) / 6u : 0;
 		if (fit >= 3u) {
@@ -377,11 +379,11 @@ static void draw_row(unsigned i, uint8_t y)
 			for (; k < fit && e.name[k]; k++)
 				b[k] = e.name[k];
 			b[k] = 0;
-			text(b, (uint8_t)x, (uint8_t)(y + 2u), on ? K_TEXT : K_SOFT, bg);
+			text(b, (uint8_t)x, (uint8_t)(y + 1u), on ? K_TEXT : K_SOFT, bg);
 		}
 	}
 	LB_Hm(b, e.time);
-	text_right(b, (uint8_t)(y + 2u), on ? K_TEXT : K_DIM, bg);
+	text_right(b, (uint8_t)(y + 1u), on ? K_TEXT : K_SOFT, bg);
 	o = LB_Mhz(b, e.freq) - 2;           /* 145.520 FM: kHz are enough here */
 	LB_Put(LB_Put(o, " "), LB_ModeName(e.mode));
 	text(b, 5, (uint8_t)(y + 11u), on ? K_TEXT : K_SOFT, bg);
@@ -393,7 +395,7 @@ static void draw_row(unsigned i, uint8_t y)
 		o = LB_Uint(b, d.mo);
 		*o++ = '/';
 		LB_Uint(o, d.d);
-		text_right(b, (uint8_t)(y + 11u), on ? K_TEXT : K_DIM, bg);
+		text_right(b, (uint8_t)(y + 11u), on ? K_TEXT : K_SOFT, bg);
 	}
 }
 
@@ -452,13 +454,13 @@ static void draw_view(void)
 		text("NO NAME", 4, y, K_DIM, K_BG);
 	y = (uint8_t)(y + 11u);
 	LB_Put(LB_Stamp(b, e.time), e.time ? " UTC" : "");
-	text(b, 4, y, e.time ? K_TEXT : K_DIM, K_BG);
+	text(b, 3, y, e.time ? K_TEXT : K_DIM, K_BG);   /* 3: 20 letters from 4 would be centered */
 	y = (uint8_t)(y + 11u);
 	o = LB_Put(LB_Mhz(b, e.freq), " ");
 	LB_Put(o, LB_ModeName(e.mode));
 	text(b, 4, y, K_TEXT, K_BG);
 	if (LB_BandName(e.freq)[0])
-		text_right(LB_BandName(e.freq), y, K_DIM, K_BG);
+		text_right(LB_BandName(e.freq), y, K_SOFT, K_BG);
 	y = (uint8_t)(y + 11u);
 	label("SENT", y, K_SOFT);
 	LB_RstText(b, e.rst_s);
@@ -534,7 +536,7 @@ static void draw_field(unsigned f)
 {
 	uint8_t y = (uint8_t)(AREA_Y + FORM_H * f);
 	bool on = f == S.field, typing = on && S.typing;
-	uint16_t bg = typing ? THEME_Mix(K_BG, K_BAR, 1, 2) : on ? K_ACCENT : K_BG;
+	uint16_t bg = typing ? THEME_Mix(K_BG, K_BAR, 1, 2) : on ? K_SEL : K_BG;
 	char b[24];
 
 	ST7735S_FillRect(0, y, LCD_WIDTH, FORM_H, K_BG);
@@ -574,7 +576,7 @@ static void form_info(void)
 		LB_Hm(LB_Put(l, "DUPE: LOGGED "), was.time);
 		info_line(l, K_WARN, 0, 0);
 	} else
-		info_line("NEW CONTACT", K_SOFT, r, now() ? K_DIM : K_WARN);
+		info_line("NEW CONTACT", K_SOFT, r, now() ? K_SOFT : K_WARN);
 }
 
 static void draw_form(void)
@@ -620,10 +622,10 @@ static void draw_clock(void)
 	UI_PrintString(b + 11, 34, (uint8_t)(AREA_Y + 40u), K_TEXT, THEME_Mix(K_BG, K_BAR, 1, 2), 2);
 	if (n == 8u) {                       /* the last known date is there: the time is what is left */
 		text("TYPE THE UTC TIME,", 2, (uint8_t)(AREA_Y + 64u), K_SOFT, K_BG);
-		text("* TO CHANGE THE DATE", 2, (uint8_t)(AREA_Y + 74u), K_DIM, K_BG);
+		text("* TO CHANGE THE DATE", 2, (uint8_t)(AREA_Y + 74u), K_SOFT, K_BG);
 	} else {
-		text("YEAR MONTH DAY HOUR", 2, (uint8_t)(AREA_Y + 64u), K_DIM, K_BG);
-		text("MINUTE. OR BY CABLE", 2, (uint8_t)(AREA_Y + 74u), K_DIM, K_BG);
+		text("YEAR MONTH DAY HOUR", 2, (uint8_t)(AREA_Y + 64u), K_SOFT, K_BG);
+		text("MINUTE. OR BY CABLE", 2, (uint8_t)(AREA_Y + 74u), K_SOFT, K_BG);
 	}
 	bottom(S.first_clock ? "MENU SET|EXIT SKIP" : "MENU SET|* DEL");
 }
@@ -632,10 +634,12 @@ static void draw_clock(void)
 static void draw_ask(void)
 {
 	char b[24];
-	uint16_t box = THEME_Mix(K_BG, K_BAR, 1, 1);
+	uint16_t box = K_BG;
 
 	ST7735S_FillRect(6, 44, (uint8_t)(LCD_WIDTH - 12u), 40, K_TX);
 	ST7735S_FillRect(7, 45, (uint8_t)(LCD_WIDTH - 14u), 38, box);
+	for (unsigned i = 0; i < 4u; i++)    /* the corners rounded off */
+		ST7735S_FillRect((uint8_t)(i & 1u ? LCD_WIDTH - 7u : 6u), (uint8_t)(i & 2u ? 83u : 44u), 1, 1, K_BG);
 	if (S.ask == ASK_DELETE) {
 		LbEntry_t e;
 		LB_Get(K->rec, rec_at(S.sel), &e);

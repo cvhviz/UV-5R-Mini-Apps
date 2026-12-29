@@ -22,7 +22,7 @@
 #include "module/feature.h"
 #include "rangepkt.h"
 
-#define APP_VERSION "1.0"
+#define APP_VERSION "1.1"
 /* #define RANGE_DEBUG 1: more "#range" events (SYNC, TIMEOUT, GOT), for the emulator */
 
 /* ------------------------------------------------------------------ the modem (TEXT's 5RM values, RANGE's sync) */
@@ -694,7 +694,7 @@ static void draw_state(const char *right_tag, uint16_t fill)
 		return;
 	S.bar_sig = sig;
 	UI_TitleBar("RANGE", "");
-	tag((uint8_t)(12u + 6u * 5u + 4u), 1, role, rfill, S.unset || S.role == R_ECHO ? K_BG : K_TEXT, around);
+	tag((uint8_t)(12u + 6u * 5u + 4u), 1, role, rfill, K_BG, around);
 	if (right_tag)
 		tag((uint8_t)(UI_BAR_RIGHT_END - 1u - tag_w(right_tag)), 1, right_tag, fill, K_BG, around);
 }
@@ -739,7 +739,7 @@ static void info_line(void)
 		Put(RP_PutInt(Put(b, "EVERY "), EVERY[S.every]), "S");
 	else
 		RP_PutInt(Put(b, "HEARD "), S.pings);
-	right(INFO_Y, b, K_DIM);
+	right(INFO_Y, b, K_SOFT);
 }
 
 static void say_line(void)
@@ -783,20 +783,20 @@ static void draw_lead(void)
 		else
 			right(AREA_Y + 26u, S.waiting ? "WAITING" : S.last_ok ? "LAST HEARD" : "LAST MISSED", S.waiting ? K_WARN : S.last_ok ? K_RX : K_TX);
 	} else if (S.stop) {
-		text(4, AREA_Y + 16u, "STOPPED:", K_TX);
-		text(4, AREA_Y + 26u, "THE RADIO REFUSED TX", K_TX);
+		text(3, AREA_Y + 16u, "STOPPED:", K_TX);
+		text(3, AREA_Y + 26u, "THE RADIO REFUSED TX", K_TX);
 	} else
 		text(4, AREA_Y + 20u, S.run ? "FIRST PING SOON" : "NOT RUNNING", K_DIM);
 	/* the levels and who */
-	text(2, AREA_Y + 40u, "THERE", K_DIM);
-	text(2, AREA_Y + 51u, "HERE", K_DIM);
-	text(2, AREA_Y + 62u, "FROM", K_DIM);
+	text(2, AREA_Y + 40u, "THERE", K_SOFT);
+	text(2, AREA_Y + 51u, "HERE", K_SOFT);
+	text(2, AREA_Y + 62u, "FROM", K_SOFT);
 	if (S.here) {
 		level_text(b, S.there);
 		text(38, AREA_Y + 40u, b, c);
 		level_text(b, S.here);
 		text(38, AREA_Y + 51u, b, c);
-		text(38, AREA_Y + 62u, S.far, S.last_ok ? K_INFO : K_DIM);
+		text(38, AREA_Y + 62u, S.far, c);
 	} else {
 		text(38, AREA_Y + 40u, "-", K_DIM);
 		text(38, AREA_Y + 51u, "-", K_DIM);
@@ -812,16 +812,16 @@ static void draw_echo(void)
 	static const char *const WHAT[] = { "SENT", "NO TX", "-" };
 
 	clear(AREA_Y, (uint8_t)(SAY_Y - 1u - AREA_Y));
-	text(2, AREA_Y + 1u, "LEAD", K_DIM);
+	text(2, AREA_Y + 1u, "LEAD", K_SOFT);
 	if (!S.log_n) {
 		text(32, AREA_Y + 1u, "NONE YET", K_DIM);
 		text(2, AREA_Y + 22u, "WAITING FOR A PING", K_SOFT);
-		text(2, AREA_Y + 34u, "MENU: BE THE LEAD", K_DIM);
+		text(2, AREA_Y + 34u, "MENU: BE THE LEAD", K_SOFT);
 	} else {
-		text(32, AREA_Y + 1u, S.lead, K_INFO);
+		text(32, AREA_Y + 1u, S.lead, K_TEXT);
 		o = RP_PutInt(b, RP_Dbm(S.log[0].lvl));
 		UI_PrintString(b, 4, AREA_Y + 14u, K_TEXT, K_BG, 2);
-		text((uint8_t)(6u + 12u * (unsigned)(o - b)), AREA_Y + 14u, "DBM", K_DIM);
+		text((uint8_t)(6u + 12u * (unsigned)(o - b)), AREA_Y + 14u, "DBM", K_SOFT);
 		RP_SUnits(RP_Dbm(S.log[0].lvl), b);
 		text((uint8_t)(6u + 12u * (unsigned)(o - b)), AREA_Y + 23u, b, K_SOFT);
 		for (unsigned i = 0; i < S.log_n; i++) {
@@ -857,15 +857,15 @@ static void draw_notice(void)
 	text(2, AREA_Y + 24u, "RADIO NAME AS YOUR", K_TEXT);
 	text(2, AREA_Y + 34u, "CALL SIGN. NOTHING IS", K_TEXT);
 	text(2, AREA_Y + 44u, "SENT UNTIL IT IS SET.", K_TEXT);
-	text(2, AREA_Y + 58u, "NAME NOW", K_DIM);
+	text(2, AREA_Y + 58u, "NAME NOW", K_SOFT);
 	Put(b, gRadioName[0] ? S.me : "(EMPTY)");
-	text(56, AREA_Y + 58u, b, K_INFO);
+	text(53, AREA_Y + 58u, b, K_TEXT);
 	if (menu_ok())
 		bottom("MENU NAME|EXIT LEAVE");
 	else {
 		text(2, AREA_Y + 72u, "MENU, SYSTEM,", K_SOFT);
 		text(2, AREA_Y + 82u, "RADIO NAME", K_SOFT);
-		bottom("EXIT LEAVE");
+		bottom("|EXIT LEAVE");
 	}
 }
 

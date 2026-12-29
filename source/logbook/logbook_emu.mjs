@@ -221,7 +221,7 @@ r.texts = [];
 await openApp(r, 'LOGBOOK opens from = (BUTTON MAP)');
 check(r.saw('CLOCK NOT SET') && r.saw('YEAR MONTH DAY HOUR'), 'the clock not set: the set-time screen first, nothing filled in (no date known yet)');
 let info = await r.app('info');
-check(!info.err && /^info LOGBOOK 1\.1 count 0 max 127 room 99 clock 0 store flash unsaved 0$/.test(info[0]),
+check(!info.err && /^info LOGBOOK 1\.2 count 0 max 127 room 99 clock 0 store flash unsaved 0$/.test(info[0]),
   `!app info on an empty log: ${JSON.stringify(info)}`);
 r.texts = [];
 await r.key('EXIT');
@@ -299,7 +299,7 @@ await openApp(r, '1.1 opens on the 1.0 log');
 check(r.saw('UPDATED: 2 KEPT'), 'it says the log was updated: UPDATED: 2 KEPT');
 check(r.saw('CLOCK NOT SET') && r.saw('2026-12-28') && r.saw('TYPE THE UTC TIME,'), 'the set-time screen first, the last date known (2026-12-28) filled in');
 info = await r.app('info');
-check(/^info LOGBOOK 1\.1 count 2 max 127 room 97 clock 0 store flash unsaved 0$/.test(info[0] || ''), `saved at once in 1.1's layout: ${info[0]}`);
+check(/^info LOGBOOK 1\.2 count 2 max 127 room 97 clock 0 store flash unsaved 0$/.test(info[0] || ''), `saved at once in 1.1's layout: ${info[0]}`);
 got = await r.app('log');
 check(!got.err && got.length === 3 && got[0] === `log 1 ${t10[0]} W1AW 145520000 FM 59 59 |` && got[1] === `log 2 ${t10[1]} K2BB/P 145520000 FM 59 57 |PARK 1234`,
   `both contacts as 1.0 had them, times and all: ${JSON.stringify(got)}`);
@@ -519,7 +519,7 @@ await openApp(r, 'opened with a full 1.0 log');
 check(r.saw('UPDATED: 127 KEPT'), 'UPDATED: 127 KEPT');
 await r.key('EXIT');
 info = await r.app('info');
-check(/^info LOGBOOK 1\.1 count 127 max 127 room 0 clock 0 store flash unsaved 0$/.test(info[0] || ''), `all 127, saved: ${info[0]}`);
+check(/^info LOGBOOK 1\.2 count 127 max 127 room 0 clock 0 store flash unsaved 0$/.test(info[0] || ''), `all 127, saved: ${info[0]}`);
 got = await r.app('log');
 check(!got.err && got.length === 128 && got[0] === `log 1 ${T0} W0XYZ 144000000 FM 59 59 |` &&
   got[126] === `log 127 ${T0 + 60 * 126} W126XYZ 144126000 AM 59 59 |LAST ONE` && got[127] === 'end 127',

@@ -53,7 +53,7 @@ static char *put2(char *o, unsigned v) { *o++ = (char)('0' + v / 10u % 10u); *o+
 static char *put3(char *o, unsigned v) { *o++ = (char)('0' + v / 100u % 10u); return put2(o, v); }
 
 /* ------------------------------------------------------------------ the look (TEXT 2.1's) */
-static uint16_t C[THEME_COUNT + 1u];
+static uint16_t C[THEME_COUNT + 2u];
 #define K_BG     C[THEME_BG]
 #define K_BAR    C[THEME_BAR]
 #define K_TEXT   C[THEME_TEXT]
@@ -65,6 +65,7 @@ static uint16_t C[THEME_COUNT + 1u];
 #define K_TX     C[THEME_TX]
 #define K_WARN   C[THEME_WARN]
 #define K_SOFT   C[THEME_COUNT]
+#define K_SEL    C[THEME_COUNT + 1u]     /* a chosen row: the system's (island.c raised) */
 static const ThemeFeature_t *s_tags, *s_keys;
 
 #define INFO_Y   15u
@@ -80,6 +81,7 @@ static void palette(void)
 	for (unsigned i = 0; i < THEME_COUNT; i++)
 		C[i] = t && t->size >= 8u && t->get ? t->get(i) : DEF[i];
 	K_SOFT = THEME_Mix(K_INFO, K_TEXT, 1, 4);
+	K_SEL = THEME_Mix(THEME_Mix(K_BG, K_ACCENT, 1, 8), K_TEXT, 1, 4);
 	s_tags = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 4u);
 	s_keys = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 5u);
 	if (s_tags && (!s_tags->tag || !s_tags->tag_w))
@@ -591,10 +593,10 @@ static void draw_needs(void)
 {
 	ST7735S_FillRect(0, 14, LCD_WIDTH, (uint8_t)(AREA_END - 14u), K_BG);
 	UI_PrintString("NEEDS BANDIT 1.25", 13, 40, K_WARN, K_BG, 1);
-	UI_PrintString("THIS SYSTEM CANNOT", 10, 60, K_DIM, K_BG, 1);
-	UI_PrintString("GIVE APPS THE SOUND", 7, 71, K_DIM, K_BG, 1);
-	UI_PrintString("IT RECEIVES", 31, 82, K_DIM, K_BG, 1);
-	bottom("EXIT");
+	UI_PrintString("THIS SYSTEM CANNOT", 10, 60, K_SOFT, K_BG, 1);
+	UI_PrintString("GIVE APPS THE SOUND", 7, 71, K_SOFT, K_BG, 1);
+	UI_PrintString("IT RECEIVES", 31, 82, K_SOFT, K_BG, 1);
+	bottom("|EXIT LEAVE");
 }
 
 /* WEATHER's: the level and its dBm, 30 segments from red, weak, to green, strong */
@@ -628,7 +630,7 @@ static void draw_last(void)
 		t[k] = 0;
 		UI_PrintString(t, (uint8_t)(x + 3u), 103, s_list->a[0].flags & F_EOM ? K_DIM : K_TEXT, K_BG, 1);
 	} else
-		UI_PrintString("NO ALERTS HEARD", 4, 103, K_FAINT, K_BG, 1);
+		UI_PrintString("NO ALERTS HEARD", 4, 103, K_DIM, K_BG, 1);
 }
 
 /* WEATHER's station: WX tag, NOAA / CANADA, the frequency large, the level, the seven channels; and the newest alert */
@@ -737,14 +739,14 @@ static void draw_alert(void)
 	ST7735S_FillRect(0, 14, LCD_WIDTH, (uint8_t)(AREA_END - 14u), K_BG);
 	if (!SAME_Parse(a->h, &m)) {
 		UI_PrintString("NOT READABLE", 4, 30, K_WARN, K_BG, 1);
-		bottom("EXIT BACK");
+		bottom("|EXIT BACK");
 		return;
 	}
 	lv = SAME_Level(m.event);
 	x = tag(4, 15, level_word(lv, m.event), level_color(lv), K_BG);
 	x = tag((uint8_t)(x + 3u), 15, m.org, THEME_Mix(K_BG, K_DIM, 1, 3), K_TEXT);
 	if (a->flags & F_EOM)
-		x = tag((uint8_t)(x + 3u), 15, "ENDED", THEME_Mix(K_BG, K_RX, 1, 2), K_TEXT);
+		x = tag((uint8_t)(x + 3u), 15, "ENDED", K_RX, K_BG);
 	n = name_lines(event_name(&m), l);
 	for (unsigned i = 0; i < n; i++)
 		UI_PrintString(l[i], 4, (uint8_t)(27u + 10u * i), lv >= 3u ? K_TX : K_TEXT, K_BG, 1);
@@ -757,7 +759,7 @@ static void draw_alert(void)
 	o = APPS_PutInt(b, a->agree);        /* how many of the bursts read the same, of how many */
 	*o++ = '/';
 	APPS_PutInt(o, a->votes);
-	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 4u - 6u * len_of(b)), y, K_DIM, K_BG, 1);
+	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 4u - 6u * len_of(b)), y, K_SOFT, K_BG, 1);
 	y = (uint8_t)(y + 10u);
 	now = now_unix();
 	sent = issued_unix(&m, now);
@@ -793,11 +795,12 @@ static void draw_alert(void)
 	if (s_area_top + 2u > s_area_n)
 		s_area_top = (uint8_t)(s_area_n > 2u ? s_area_n - 2u : 0u);
 	for (unsigned i = 0; i < 2u && s_area_top + i < s_area_n; i++)
-		UI_PrintString(l[s_area_top + i], 4, (uint8_t)(y + 10u * i), K_INFO, K_BG, 1);
-	bottom(s_area_n > 2u ? "UP/DN AREAS|EXIT BACK" : "EXIT BACK");
+		UI_PrintString(l[s_area_top + i], 4, (uint8_t)(y + 10u * i), K_TEXT, K_BG, 1);
+	bottom(s_area_n > 2u ? "UP/DN AREAS|EXIT BACK" : "|EXIT BACK");
 }
 
-#define ROWS 8u
+#define ROWS 6u
+#define ROW_H 14u                       /* a badge is 11 high: 1 clear of it in the row, and a gap to the next */
 static void draw_list(void)
 {
 	char b[22];
@@ -805,10 +808,10 @@ static void draw_list(void)
 	ST7735S_FillRect(0, 14, LCD_WIDTH, (uint8_t)(AREA_END - 14u), K_BG);
 	UI_PrintString("ALERTS HEARD", 4, INFO_Y, K_SOFT, K_BG, 1);
 	APPS_PutInt(b, (int)s_list->n);
-	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 4u - 6u * len_of(b)), INFO_Y, K_DIM, K_BG, 1);
+	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 4u - 6u * len_of(b)), INFO_Y, K_SOFT, K_BG, 1);
 	if (!s_list->n) {
 		UI_PrintString("NONE YET", 40, 60, K_DIM, K_BG, 1);
-		bottom("EXIT BACK");
+		bottom("|EXIT BACK");
 		return;
 	}
 	if (s_sel < s_top)
@@ -817,34 +820,36 @@ static void draw_list(void)
 		s_top = (uint8_t)(s_sel - ROWS + 1u);
 	for (unsigned r = 0; r < ROWS && s_top + r < s_list->n; r++) {
 		unsigned i = s_top + r;
-		uint8_t y = (uint8_t)(26u + 11u * r);
+		uint8_t y = (uint8_t)(26u + ROW_H * r);
 		bool on = i == s_sel;
-		uint16_t bg = on ? THEME_Mix(K_BG, K_ACCENT, 2, 5) : K_BG;
+		uint16_t bg = on ? K_SEL : K_BG;
 		SameMsg_t m;
 
-		ST7735S_FillRect(0, y, LCD_WIDTH, 11, bg);
+		ST7735S_FillRect(2, y, (uint8_t)(LCD_WIDTH - 4u), 13, bg);
+		for (unsigned c = 0; on && c < 4u; c++)   /* the corners rounded off */
+			ST7735S_FillRect((uint8_t)(c & 1u ? LCD_WIDTH - 3u : 2u), (uint8_t)(c & 2u ? y + 12u : y), 1, 1, K_BG);
 		if (!SAME_Parse(s_list->a[i].h, &m)) {
-			UI_PrintString("?", 4, (uint8_t)(y + 2u), K_WARN, bg, 1);
+			UI_PrintString("?", 4, (uint8_t)(y + 3u), K_WARN, bg, 1);
 			continue;
 		}
 		{
 			unsigned lv = SAME_Level(m.event);
 			const char *nm = event_name(&m);
-			char t[17];
+			char t[16];
 			unsigned k = 0;
 			if (s_tags)
-				s_tags->tag(2, (uint8_t)(y + 1u), m.event, level_color(lv), K_BG, bg);
+				s_tags->tag(4, (uint8_t)(y + 2u), m.event, level_color(lv), K_BG, bg);
 			else {
-				ST7735S_FillRect(2, (uint8_t)(y + 1u), 21, 9, level_color(lv));
-				UI_PrintString(m.event, 4, (uint8_t)(y + 2u), K_BG, level_color(lv), 1);
+				ST7735S_FillRect(4, (uint8_t)(y + 2u), 21, 9, level_color(lv));
+				UI_PrintString(m.event, 6, (uint8_t)(y + 3u), K_BG, level_color(lv), 1);
 			}
-			for (; nm[k] && k < 16u; k++)
+			for (; nm[k] && k < 15u; k++)
 				t[k] = nm[k];
 			t[k] = 0;
-			UI_PrintString(t, 28, (uint8_t)(y + 2u), K_TEXT, bg, 1);
+			UI_PrintString(t, 31, (uint8_t)(y + 3u), K_TEXT, bg, 1);
 		}
 	}
-	bottom("MENU OPEN|0 CLEAR|EXIT");
+	bottom("MENU OPEN|0 CLR|EXIT");
 }
 
 static void draw(bool full)

@@ -1,7 +1,7 @@
 {
   "name": "RANGE",
   "title": "Range test",
-  "version": "1.0",
+  "version": "1.1",
   "author": "@cvhviz",
   "category": "Digital",
   "description": "A range test between two radios with RANGE on the same simplex frequency. The LEAD sends a short data packet every 2, 5 or 10 s; the ECHO answers each one with the level it heard it at. The LEAD shows which pings came back as a row of marks, the success rate, the echo's level here and the ping's level there in dBm and S units, and the other radio's call sign, with a beep for each result. Each packet carries the radio's name as the call sign: set it to yours first (MENU, SYSTEM, RADIO NAME). Transmits only through the radio's own checks (TX lock, receive-only channels). Packets through the BK4819's modem as TEXT sends them; modem and transmit code from TEXT of UV-5R-Mini-Apps (Open UV-5R Mini, MegaTheLEGEND). Tried in the emulator only, not yet between two radios.",
@@ -13,5 +13,6 @@
   ],
   "needs": "BK4819_SetFrequency",
   "warning": "Experimental. It transmits. Not yet tried between two radios.",
-  "picture": "range.png"
+  "picture": "range.png",
+  "news": "1.1: the look matched to the system's: dark letters in the LEAD badge, labels in light blue, values in white. 1.0: the first version."
 }

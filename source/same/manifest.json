@@ -1,7 +1,7 @@
 {
   "name": "WX ALERT",
   "title": "Weather and its alerts",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Listen",
   "author": "@cvhviz",
   "description": "WEATHER and NOAA Weather Radio's alerts in one app, in WEATHER's place (Bandit 1.25 builds WEATHER in no more). The seven weather channels of the US and Canada, the strongest when it opens, 1-7, UP/DOWN and * as WEATHER. An alert's SAME header is decoded and shown: the event, who sent it, the areas, when it was sent and for how long. A warning beeps hard and lights the screen. The last ten are kept. After EXIT it goes on listening on the main screen. Receive only. Needs Bandit 1.25. Tried in the emulator, not yet on a radio or a real broadcast.",
@@ -14,5 +14,5 @@
   ],
   "picture": "same.png",
   "warning": "Needs Bandit 1.25, and replaces WEATHER. Not yet tried on a radio or with a real NOAA broadcast.",
-  "news": "1.1: WEATHER and WX ALERT in one app, in WEATHER's place (Bandit 1.25): opens on the strongest channel, WEATHER's keys, levels and Bandit Control's Weather panel; how long ago an alert was sent, with Bandit Control's clock."
+  "news": "1.2: the look matched to the system's: the chosen alert in the system's color, the badges in the list apart from each other, EXIT shown in the list's keys. 1.1: WEATHER and WX ALERT in one app, in WEATHER's place (Bandit 1.25): opens on the strongest channel, WEATHER's keys, levels and Bandit Control's Weather panel; how long ago an alert was sent, with Bandit Control's clock."
 }

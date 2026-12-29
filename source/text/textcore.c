@@ -640,7 +640,7 @@ void TC_Tick(TextCore_t *t)
  * the kind of message and the state in badges, the messages as a chat (received at the left, ours at the right, words
  * wrapped, a mark for sent, delivered and not delivered), and the keys at the bottom as the system draws them. A system
  * without the theme's table, or an older one, gets the default colors, badges of this app's own, and the keys as words. */
-static uint16_t C[THEME_COUNT + 3u];
+static uint16_t C[THEME_COUNT + 4u];
 #define K_BG     C[THEME_BG]
 #define K_BAR    C[THEME_BAR]
 #define K_TEXT   C[THEME_TEXT]
@@ -655,6 +655,7 @@ static uint16_t C[THEME_COUNT + 3u];
 #define K_THEIRS C[THEME_COUNT + 1u]     /* a received message's bubble */
 #define K_MINE   C[THEME_COUNT + 2u]     /* one of ours */
 
+#define K_SEL    C[THEME_COUNT + 3u]     /* a chosen row: the system's (island.c raised) */
 static const ThemeFeature_t *s_tags;     /* revision 4: the system's badges; 0: this app's */
 static const ThemeFeature_t *s_keys;     /* revision 5: the system's key line; 0: words */
 
@@ -674,6 +675,7 @@ static void palette(void)
 	for (unsigned i = 0; i < THEME_COUNT; i++)
 		C[i] = t && t->size >= 8u && t->get ? t->get(i) : DEF[i];
 	K_SOFT = THEME_Mix(K_INFO, K_TEXT, 1, 4);
+	K_SEL = THEME_Mix(THEME_Mix(K_BG, K_ACCENT, 1, 8), K_TEXT, 1, 4);
 	K_THEIRS = THEME_Mix(K_BAR, K_TEXT, 1, 6);         /* the bar a little lighter */
 	K_MINE = THEME_Mix(K_BG, K_ACCENT, 2, 5);
 	s_tags = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, 4u);
@@ -897,7 +899,7 @@ static void info_line(TextCore_t *t)
 		o = put(o, " BAD ");
 		o = APPS_PutInt(o, t->bad);
 	}
-	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 2u - 6u * len_of(b)), INFO_Y, K_DIM, K_BG, 1);
+	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 2u - 6u * len_of(b)), INFO_Y, K_SOFT, K_BG, 1);
 }
 
 /* The chat: the newest at the bottom, the one chosen always in full. t->top is the one at the bottom. */
@@ -968,8 +970,8 @@ static void draw_read(TextCore_t *t)
 			*o++ = s[i];
 		*o = 0;
 		if (m->state == TC_IN) {
-			UI_PrintString("FROM", 2, y, K_DIM, K_BG, 1);
-			UI_PrintString(who, 32, y, K_INFO, K_BG, 1);
+			UI_PrintString("FROM", 2, y, K_SOFT, K_BG, 1);
+			UI_PrintString(who, 32, y, K_TEXT, K_BG, 1);
 			y = (uint8_t)(y + 12u);
 		}
 		s += w + 1u;
@@ -1000,7 +1002,7 @@ static void draw_type(TextCore_t *t)
 		ST7735S_FillRect(2, (uint8_t)(AREA_Y + 50u), bar, 3, left <= 5u ? K_WARN : K_ACCENT);
 	put(APPS_PutInt(b, (int)left), " LEFT");
 	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 2u - 6u * len_of(b)), (uint8_t)(AREA_Y + 57u), left <= 5u ? K_WARN : K_SOFT, K_BG, 1);
-	UI_PrintString(t->plain ? "WITHOUT YOUR NAME" : "WITH YOUR NAME", 2, (uint8_t)(AREA_Y + 72u), K_DIM, K_BG, 1);
+	UI_PrintString(t->plain ? "WITHOUT YOUR NAME" : "WITH YOUR NAME", 2, (uint8_t)(AREA_Y + 72u), K_SOFT, K_BG, 1);
 	bottom(t, "MENU SEND|* DEL");
 }
 
@@ -1014,8 +1016,10 @@ static void draw_quick(TextCore_t *t)
 		uint8_t y = (uint8_t)(AREA_Y + 12u * i);
 		bool on = first + i == t->quick;
 		if (on)
-			ST7735S_FillRect(0, y, LCD_WIDTH, 11, K_ACCENT);
-		UI_PrintString(QUICK[first + i], 4, (uint8_t)(y + 2u), K_TEXT, on ? K_ACCENT : K_BG, 1);
+			ST7735S_FillRect(2, y, (uint8_t)(LCD_WIDTH - 4u), 11, K_SEL);
+		for (unsigned c = 0; on && c < 4u; c++)   /* the corners rounded off */
+			ST7735S_FillRect((uint8_t)(c & 1u ? LCD_WIDTH - 3u : 2u), (uint8_t)(c & 2u ? y + 10u : y), 1, 1, K_BG);
+		UI_PrintString(QUICK[first + i], 4, (uint8_t)(y + 2u), K_TEXT, on ? K_SEL : K_BG, 1);
 	}
 	bottom(t, "MENU SEND|EXIT BACK");
 }
