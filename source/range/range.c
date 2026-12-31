@@ -22,7 +22,7 @@
 #include "module/feature.h"
 #include "rangepkt.h"
 
-#define APP_VERSION "1.2"
+#define APP_VERSION "1.3"
 /* #define RANGE_DEBUG 1: more "#range" events (SYNC, TIMEOUT, GOT), for the emulator */
 
 /* ------------------------------------------------------------------ the modem (TEXT's 5RM values, RANGE's sync) */
@@ -108,12 +108,11 @@ static struct {
 	uint16_t pings;
 	char     lead[RP_CALL + 1u];
 	/* the screen */
-	bool     redraw, full;
+	bool     redraw;      
 	char     say[22];
 	uint16_t say_color;
 	uint32_t say_until;
 	uint32_t name_check;
-	uint32_t bar_sig;
 	uint32_t beep_until;                 /* a beep may be playing through the chip's tone registers */
 	/* the side as it was */
 	uint16_t rx_tone;
@@ -357,7 +356,7 @@ static void name_check(void)
 	S.tag = RP_CallTag(S.me);
 	if (unset != S.unset) {
 		S.unset = unset;
-		S.full = true;
+		S.redraw = true;
 		if (unset) {
 			S.run = false;
 			S.reply = false;
@@ -485,7 +484,7 @@ static void lead_start(void)
 	S.here = S.there = 0;
 	S.far[0] = 0;
 	S.next_at = now() + FIRST_MS;
-	S.full = true;
+	S.redraw = true;
 	event("ROLE LEAD");
 }
 
@@ -657,13 +656,17 @@ static uint8_t tag(uint8_t x, uint8_t y, const char *s, uint16_t fill, uint16_t 
 	return (uint8_t)(x + w);
 }
 
-static void text(uint8_t x, uint8_t y, const char *s, uint16_t c) { UI_PrintString(s, x, y, c, K_BG, 1); }
-static void line(uint8_t y, const char *s, uint16_t c) { UI_PrintPadded(s, 2, y, c, K_BG, 21); }
+#define PG_OPS 40u
+#include "page.h"
+
+static void text(uint8_t x, uint8_t y, const char *s, uint16_t c) { PG_Text(s, x, y, c, K_BG, 1); }
 static void clear(uint8_t y, uint8_t h) { ST7735S_FillRect(0, y, LCD_WIDTH, h, K_BG); }
 static void right(uint8_t y, const char *s, uint16_t c) { text((uint8_t)(LCD_WIDTH - 2u - 6u * len_of(s)), y, s, c); }
 
 static void bottom(const char *keys)
 {
+	if (PG_Own(0, AREA_END, LCD_WIDTH, LCD_HEIGHT - AREA_END, pg_hash(keys, 0)))
+		return;
 	clear(AREA_END, (uint8_t)(LCD_HEIGHT - AREA_END));
 	if (s_keys)
 		s_keys->keys(keys);
@@ -687,16 +690,12 @@ static void draw_state(const char *right_tag, uint16_t fill)
 	uint16_t around = s_tags ? K_BG : K_BAR;
 	const char *role = S.unset ? "SETUP" : S.role == R_LEAD ? "LEAD" : "ECHO";
 	uint16_t rfill = S.unset ? K_WARN : S.role == R_ECHO ? K_INFO : S.stop ? K_TX : K_ACCENT;
-	uint32_t sig = (uint32_t)role[0] | (uint32_t)(right_tag ? right_tag[0] : 0) << 8 | (uint32_t)(right_tag ? right_tag[1] : 0) << 16 |
-	               (S.stop ? 1u << 24 : 0);
 
-	if (sig == S.bar_sig)
-		return;
-	S.bar_sig = sig;
-	UI_TitleBar("RANGE", "");
-	tag((uint8_t)(12u + 6u * 5u + 4u), 1, role, rfill, K_BG, around);
+	if (!PG_Own(0, 0, LCD_WIDTH, 0, 8))
+		UI_TitleBar("RANGE", "");
+	PG_Tag((uint8_t)(12u + 6u * 5u + 4u), 1, role, rfill, K_BG, around);
 	if (right_tag)
-		tag((uint8_t)(UI_BAR_RIGHT_END - 1u - tag_w(right_tag)), 1, right_tag, fill, K_BG, around);
+		PG_Tag((uint8_t)(UI_BAR_RIGHT_END - 1u - tag_w(right_tag)), 1, right_tag, fill, K_BG, around);
 }
 
 /* only "RX" and "TX" fit after RANGE and its role: waiting, a busy channel and a stop are on the screen below */
@@ -707,14 +706,15 @@ static void draw_bar(void)
 
 static void draw_tx(bool on)
 {
-	if (on) {
-		draw_state("TX", K_TX);
+	if (on) {                            /* while it sends: over the page, which is put right after it */
+		uint8_t x = (uint8_t)(UI_BAR_RIGHT_END - 1u - tag_w("TX"));
+		tag(x, 1, "TX", K_TX, K_BG, s_tags ? K_BG : K_BAR);
+		PG_Spoilt(x, 0, tag_w("TX"), 11);
 		clear(AREA_END, (uint8_t)(LCD_HEIGHT - AREA_END));
 		UI_PrintPadded(S.role == R_LEAD ? "SENDING A PING..." : "ANSWERING...", 1, KEYS_Y, K_TX, K_BG, 21);
-	} else {
-		S.bar_sig = ~0u;
+		PG_Spoilt(0, AREA_END, LCD_WIDTH, LCD_HEIGHT - AREA_END);
+	} else
 		S.redraw = true;
-	}
 }
 
 static char *level_text(char *o, uint8_t lvl)
@@ -730,7 +730,6 @@ static void info_line(void)
 {
 	char b[22];
 
-	clear((uint8_t)(INFO_Y - 1u), 10);
 	APPS_FormatMhz(b, gVfo.freq);
 	text(2, INFO_Y, b, K_SOFT);
 	if (S.unset)
@@ -744,15 +743,14 @@ static void info_line(void)
 
 static void say_line(void)
 {
-	clear(SAY_Y - 1u, 10);
 	if (S.say[0] && !past(S.say_until))
-		line(SAY_Y, S.say, S.say_color);
+		text(2, SAY_Y, S.say, S.say_color);
 	else if (S.role == R_LEAD && S.stop)
-		line(SAY_Y, S.stop, K_TX);       /* the radio's own words: "NO TX: NOT HAM BAND" */
+		text(2, SAY_Y, S.stop, K_TX);       /* the radio's own words: "NO TX: NOT HAM BAND" */
 	else if (duplex())
-		line(SAY_Y, "SIMPLEX ONLY: NO TX", K_TX);
+		text(2, SAY_Y, "SIMPLEX ONLY: NO TX", K_TX);
 	else if (S.role == R_LEAD && S.busy)
-		line(SAY_Y, "CHANNEL BUSY: WAITING", K_WARN);
+		text(2, SAY_Y, "CHANNEL BUSY: WAITING", K_WARN);
 }
 
 static void draw_lead(void)
@@ -761,19 +759,25 @@ static void draw_lead(void)
 	unsigned shown = S.hist_n < MARKS ? S.hist_n : MARKS;
 	uint16_t c = S.last_ok ? K_TEXT : K_DIM;
 
-	clear(AREA_Y, (uint8_t)(SAY_Y - 1u - AREA_Y));
 	/* the marks, the newest at the right */
+	static uint16_t marks[MARKS];
+	bool there = PG_Own(4, AREA_Y + 1u, 6u * MARKS - 1u, 9, 16);
+	if (!there)                          /* between them too */
+		ST7735S_FillRect(4, AREA_Y + 1u, 6u * MARKS - 1u, 9, K_BG);
 	for (unsigned i = 0; i < MARKS; i++) {
 		uint8_t x = (uint8_t)(4u + 6u * i);
 		unsigned age = MARKS - 1u - i;
 		uint16_t f = age < shown ? ((S.hist >> age) & 1u ? K_RX : K_TX) : K_FAINT;
-		ST7735S_FillRect(x, AREA_Y + 1u, 5, 9, f);
+		uint16_t c0 = marks[i];
+		if (!there || c0 != f)
+			ST7735S_FillRect(x, AREA_Y + 1u, 5, 9, f);
+		marks[i] = f;
 	}
 	/* the success */
 	if (S.sent) {
 		unsigned pct = S.heard * 100u / S.sent;
 		o = Put(RP_PutInt(b, (int)pct), "%");
-		UI_PrintString(b, 4, AREA_Y + 16u, pct >= 80u ? K_RX : pct >= 40u ? K_WARN : K_TX, K_BG, 2);
+		PG_Text(b, 4, AREA_Y + 16u, pct >= 80u ? K_RX : pct >= 40u ? K_WARN : K_TX, K_BG, 2);
 		o = RP_PutInt(b, S.heard);
 		o = Put(o, " OF ");
 		RP_PutInt(o, S.sent);
@@ -811,7 +815,6 @@ static void draw_echo(void)
 	char b[24], *o;
 	static const char *const WHAT[] = { "SENT", "NO TX", "-" };
 
-	clear(AREA_Y, (uint8_t)(SAY_Y - 1u - AREA_Y));
 	text(2, AREA_Y + 1u, "LEAD", K_SOFT);
 	if (!S.log_n) {
 		text(32, AREA_Y + 1u, "NONE YET", K_DIM);
@@ -820,7 +823,7 @@ static void draw_echo(void)
 	} else {
 		text(32, AREA_Y + 1u, S.lead, K_TEXT);
 		o = RP_PutInt(b, RP_Dbm(S.log[0].lvl));
-		UI_PrintString(b, 4, AREA_Y + 14u, K_TEXT, K_BG, 2);
+		PG_Text(b, 4, AREA_Y + 14u, K_TEXT, K_BG, 2);
 		text((uint8_t)(6u + 12u * (unsigned)(o - b)), AREA_Y + 14u, "DBM", K_SOFT);
 		RP_SUnits(RP_Dbm(S.log[0].lvl), b);
 		text((uint8_t)(6u + 12u * (unsigned)(o - b)), AREA_Y + 23u, b, K_SOFT);
@@ -851,7 +854,6 @@ static void draw_notice(void)
 {
 	char b[24];
 
-	clear(AREA_Y - 3u, (uint8_t)(AREA_END - AREA_Y + 3u));
 	text((uint8_t)((LCD_WIDTH - 6u * 18u) / 2u), AREA_Y, "SET YOUR CALL SIGN", K_WARN);
 	text(2, AREA_Y + 14u, "RANGE SENDS THE", K_TEXT);
 	text(2, AREA_Y + 24u, "RADIO NAME AS YOUR", K_TEXT);
@@ -904,8 +906,7 @@ static void enter(void)
 	S.tuned = 0;
 	palette();
 	rx_arm();
-	S.bar_sig = ~0u;
-	S.full = true;
+	S.redraw = true;
 	event(S.unset ? "ROLE ECHO NOTICE" : "ROLE ECHO");
 }
 
@@ -972,7 +973,7 @@ static AppsResult_t key(KEY_Code_t k)
 			S.role = R_ECHO;
 			S.run = S.waiting = S.busy = false;
 			S.stop = 0;
-			S.full = true;
+			S.redraw = true;
 			event("ROLE ECHO");
 		}
 		break;
@@ -1033,15 +1034,15 @@ static AppsResult_t tick(bool full)
 		S.say[0] = 0;
 		S.redraw = true;
 	}
-	if (full || S.full) {
-		S.full = false;
+	if (full) {
 		S.redraw = true;
-		S.bar_sig = ~0u;
+		PG_Reset();
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, K_BG);
 	}
-	draw_bar();
 	if (S.redraw) {
 		S.redraw = false;
+		PG_Begin();
+		draw_bar();
 		info_line();
 		if (S.unset)
 			draw_notice();
@@ -1049,6 +1050,7 @@ static AppsResult_t tick(bool full)
 			draw_lead();
 		else
 			draw_echo();
+		PG_End();
 	}
 	return APPS_STAY;
 }

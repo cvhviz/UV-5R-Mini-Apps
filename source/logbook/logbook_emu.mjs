@@ -13,7 +13,7 @@
 //     date filled in, and four digits set the clock, the system's.
 //  3. The system's !time sets the clock the contacts get, without !app time. A name typed with W1AW; W1AW again gets
 //     it filled in; a call changed after that loses it. The list and the contact show the names; the lines carry them.
-//  4. SLEEP at 1 MIN: no sleep while LOGBOOK is open; after EXIT the radio sleeps.
+//  4. SLEEP at 1 MIN: the radio sleeps with LOGBOOK open, a key wakes it where it was; after EXIT it sleeps as before.
 //  5. The clock after EXIT, SDR taking the scratch RAM, and opening again: still there. A contact, and a delete within 5 s
 //     of its save: EXIT waits for it. The flash's record: format 2, the bytes as counted.
 //  6. A restart: the set-time screen with the last date; the system's !time closes it by itself. Another restart: EXIT
@@ -221,7 +221,7 @@ r.texts = [];
 await openApp(r, 'LOGBOOK opens from = (BUTTON MAP)');
 check(r.saw('CLOCK NOT SET') && r.saw('YEAR MONTH DAY HOUR'), 'the clock not set: the set-time screen first, nothing filled in (no date known yet)');
 let info = await r.app('info');
-check(!info.err && /^info LOGBOOK 1\.3 count 0 max 127 room 99 clock 0 store flash unsaved 0$/.test(info[0]),
+check(!info.err && /^info LOGBOOK 1\.4 count 0 max 127 room 99 clock 0 store flash unsaved 0$/.test(info[0]),
   `!app info on an empty log: ${JSON.stringify(info)}`);
 r.texts = [];
 await r.key('EXIT');
@@ -299,7 +299,7 @@ await openApp(r, '1.1 opens on the 1.0 log');
 check(r.saw('UPDATED: 2 KEPT'), 'it says the log was updated: UPDATED: 2 KEPT');
 check(r.saw('CLOCK NOT SET') && r.saw('2026-12-28') && r.saw('TYPE THE UTC TIME,'), 'the set-time screen first, the last date known (2026-12-28) filled in');
 info = await r.app('info');
-check(/^info LOGBOOK 1\.3 count 2 max 127 room 97 clock 0 store flash unsaved 0$/.test(info[0] || ''), `saved at once in 1.1's layout: ${info[0]}`);
+check(/^info LOGBOOK 1\.4 count 2 max 127 room 97 clock 0 store flash unsaved 0$/.test(info[0] || ''), `saved at once in 1.1's layout: ${info[0]}`);
 got = await r.app('log');
 check(!got.err && got.length === 3 && got[0] === `log 1 ${t10[0]} W1AW 145520000 FM 59 59 |` && got[1] === `log 2 ${t10[1]} K2BB/P 145520000 FM 59 57 |PARK 1234`,
   `both contacts as 1.0 had them, times and all: ${JSON.stringify(got)}`);
@@ -390,8 +390,13 @@ await r.set('SLEEP', '1 MIN');
 r.panel = [];
 const tOpen = await r.up();
 await r.wait(75000);
-check((await r.state()).includes('app LOGBOOK') && !r.panel.some(p => p.what === 'sleep' && p.on),
-  `SLEEP 1 MIN: after ${Math.round((await r.up() - tOpen) / 1000)} s with no key LOGBOOK is still open and the panel never slept`);
+const dozed = r.panel.find(p => p.what === 'sleep' && p.on);
+check(dozed && dozed.t - tOpen > 55000 && (await r.state()).includes('app LOGBOOK'),
+  `SLEEP 1 MIN: with no key the panel sleeps ${dozed ? Math.round((dozed.t - tOpen) / 1000) : '-'} s after, and LOGBOOK is still open`);
+r.panel = [];
+await r.key('EXIT');                                 // the first key only wakes it
+await r.wait(800);
+check((await r.state()).includes('app LOGBOOK') && r.panel.some(p => p.what === 'sleep' && !p.on), 'a key wakes it, still in LOGBOOK');
 await leave(r, 'EXIT');
 r.panel = [];
 const tLeft = await r.up();
@@ -519,7 +524,7 @@ await openApp(r, 'opened with a full 1.0 log');
 check(r.saw('UPDATED: 127 KEPT'), 'UPDATED: 127 KEPT');
 await r.key('EXIT');
 info = await r.app('info');
-check(/^info LOGBOOK 1\.3 count 127 max 127 room 0 clock 0 store flash unsaved 0$/.test(info[0] || ''), `all 127, saved: ${info[0]}`);
+check(/^info LOGBOOK 1\.4 count 127 max 127 room 0 clock 0 store flash unsaved 0$/.test(info[0] || ''), `all 127, saved: ${info[0]}`);
 got = await r.app('log');
 check(!got.err && got.length === 128 && got[0] === `log 1 ${T0} W0XYZ 144000000 FM 59 59 |` &&
   got[126] === `log 127 ${T0 + 60 * 126} W126XYZ 144126000 AM 59 59 |LAST ONE` && got[127] === 'end 127',

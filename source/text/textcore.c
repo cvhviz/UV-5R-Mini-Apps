@@ -708,14 +708,13 @@ static uint8_t tag(uint8_t x, uint8_t y, const char *s, uint16_t fill, uint16_t 
 	return (uint8_t)(x + w);
 }
 
-/* What the badges in the top bar last showed: drawn again only when it changes. ~0: whatever it is. */
-static uint32_t s_bar_sig = ~0u;
+#define PG_OPS 40u
+#include "page.h"
 
 static void draw_bar(TextCore_t *t)
 {
 	const char *right = 0;
 	uint16_t fill = K_DIM, around = s_tags ? K_BG : K_BAR;
-	uint32_t sig;
 	uint8_t x;
 
 	if (t->view == V_TYPE)
@@ -726,20 +725,19 @@ static void draw_bar(TextCore_t *t)
 		right = "WAIT", fill = K_WARN;
 	else if (t->rx_on)
 		right = "RX", fill = K_RX;
-	sig = (uint32_t)t->view | (uint32_t)(right ? right[0] : 0) << 8 | (uint32_t)(right ? right[1] : 0) << 16 | (t->proto->chars ? 1u : 2u) << 24;
-	if (sig == s_bar_sig)
-		return;
-	s_bar_sig = sig;
-	UI_TitleBar("TEXT", "");
-	tag((uint8_t)(12u + 6u * 4u + 4u), 1, t->proto->chars ? "5RM" : "K5", K_INFO, K_BG, around);
+	if (!PG_Own(0, 0, LCD_WIDTH, 0, 8))
+		UI_TitleBar("TEXT", "");
+	PG_Tag((uint8_t)(12u + 6u * 4u + 4u), 1, t->proto->chars ? "5RM" : "K5", K_INFO, K_BG, around);
 	x = (uint8_t)(UI_BAR_RIGHT_END - 1u - tag_w(right ? right : ""));
 	if (right)
-		tag(x, 1, right, fill, K_BG, around);
+		PG_Tag(x, 1, right, fill, K_BG, around);
 }
 
 /* the bottom line: what was just said, or the keys */
 static void bottom(TextCore_t *t, const char *keys)
 {
+	if (PG_Own(0, AREA_END, LCD_WIDTH, LCD_HEIGHT - AREA_END, pg_hash(t->say_ms ? t->say : keys, t->say_ms != 0)))
+		return;
 	ST7735S_FillRect(0, AREA_END, LCD_WIDTH, (uint8_t)(LCD_HEIGHT - AREA_END), K_BG);
 	if (t->say_ms)
 		UI_PrintPadded(t->say, 1, KEYS_Y, K_WARN, K_BG, 21);
@@ -764,6 +762,7 @@ static void busy_line(const char *what)
 {
 	ST7735S_FillRect(0, AREA_END, LCD_WIDTH, (uint8_t)(LCD_HEIGHT - AREA_END), K_BG);
 	UI_PrintPadded(what, 1, KEYS_Y, K_TX, K_BG, 21);
+	PG_Spoilt(0, AREA_END, LCD_WIDTH, LCD_HEIGHT - AREA_END);
 }
 
 /* s in lines of at most cols characters, broken between words where it can be; how many lines, max at most */
@@ -857,26 +856,24 @@ static void draw_bubble(const TcMsg_t *m, const Bubble_t *b, uint8_t y, bool cho
 		cols = len_of(b->who);
 	w = (uint8_t)(6u * cols + 5u);
 	x = mine ? (uint8_t)(LCD_WIDTH - 2u - w) : 6u;
-	ST7735S_FillRect(x, y, w, h, fill);
-	ST7735S_FillRect(x, y, 1, 1, K_BG);  /* the corners rounded off */
-	ST7735S_FillRect((uint8_t)(x + w - 1u), y, 1, 1, K_BG);
-	ST7735S_FillRect(x, (uint8_t)(y + h - 1u), 1, 1, K_BG);
-	ST7735S_FillRect((uint8_t)(x + w - 1u), (uint8_t)(y + h - 1u), 1, 1, K_BG);
+	PG_Box(x, y, w, h, fill, true);
 	if (b->who[0]) {
-		UI_PrintString(b->who, (uint8_t)(x + 3u), ty, chosen ? K_TEXT : K_INFO, fill, 1);
+		PG_Text(b->who, (uint8_t)(x + 3u), ty, chosen ? K_TEXT : K_INFO, fill, 1);
 		ty = (uint8_t)(ty + LH);
 	}
 	for (unsigned i = 0; i < b->n; i++, ty = (uint8_t)(ty + LH))
-		UI_PrintString(b->line[i], (uint8_t)(x + 3u), ty, K_TEXT, fill, 1);
+		PG_Text(b->line[i], (uint8_t)(x + 3u), ty, K_TEXT, fill, 1);
 	if (!mine) {
 		if (m->fresh)                    /* not read yet: a dot before it */
-			ST7735S_FillRect(1, (uint8_t)(y + 4u), 3, 3, K_WARN);
+			PG_Box(1, y + 4u, 3, 3, K_WARN, false);
 		return;
 	}
 	ty = (uint8_t)(y + h - 8u);          /* the mark, at the bubble's foot */
 	if (m->state == TC_FAILED)
-		UI_PrintString("!", (uint8_t)(x - 7u), (uint8_t)(ty - 1u), K_TX, K_BG, 1);
-	else if (m->state == TC_SENDING)
+		PG_Text("!", (uint8_t)(x - 7u), (uint8_t)(ty - 1u), K_TX, K_BG, 1);
+	else if (PG_Own(x - 11u, ty, 10, 5, 16u + 8u * m->state))
+		return;
+	else if (ST7735S_FillRect((uint8_t)(x - 11u), ty, 10, 5, K_BG), m->state == TC_SENDING)
 		for (unsigned i = 0; i < 3u; i++)
 			ST7735S_FillRect((uint8_t)(x - 9u + 3u * i), (uint8_t)(ty + 3u), 2, 2, K_WARN);
 	else {
@@ -890,16 +887,15 @@ static void info_line(TextCore_t *t)
 {
 	char b[22], *o;
 
-	ST7735S_FillRect(0, (uint8_t)(INFO_Y - 1u), LCD_WIDTH, 10, K_BG);
 	APPS_FormatMhz(b, gVfo.freq);
-	UI_PrintString(b, 2, INFO_Y, K_SOFT, K_BG, 1);
+	PG_Text(b, 2, INFO_Y, K_SOFT, K_BG, 1);
 	o = put(b, "OK ");
 	o = APPS_PutInt(o, t->good);
 	if (t->bad) {
 		o = put(o, " BAD ");
 		o = APPS_PutInt(o, t->bad);
 	}
-	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 2u - 6u * len_of(b)), INFO_Y, K_SOFT, K_BG, 1);
+	PG_Text(b, (uint8_t)(LCD_WIDTH - 2u - 6u * len_of(b)), INFO_Y, K_SOFT, K_BG, 1);
 }
 
 /* The chat: the newest at the bottom, the one chosen always in full. t->top is the one at the bottom. */
@@ -909,11 +905,10 @@ static void draw_list(TextCore_t *t)
 	unsigned room = AREA_END - AREA_Y, used = 0;
 	int y;
 
-	ST7735S_FillRect(0, AREA_Y, LCD_WIDTH, (uint8_t)(AREA_END - AREA_Y), K_BG);
 	if (!t->n) {
 		const char *to = t->proto->chars ? "TO RADIOS WITH TEXT" : "TO A UV-K5 MESSENGER";
-		UI_PrintString("NO MESSAGES YET", (uint8_t)((LCD_WIDTH - 6u * 15u) / 2u), 56, K_DIM, K_BG, 1);
-		UI_PrintString(to, (uint8_t)((LCD_WIDTH - 6u * len_of(to)) / 2u), 70, K_SOFT, K_BG, 1);
+		PG_Text("NO MESSAGES YET", (uint8_t)((LCD_WIDTH - 6u * 15u) / 2u), 56, K_DIM, K_BG, 1);
+		PG_Text(to, (uint8_t)((LCD_WIDTH - 6u * len_of(to)) / 2u), 70, K_SOFT, K_BG, 1);
 		bottom(t, "1 WRITE|2 QUICK");
 		return;
 	}
@@ -961,8 +956,7 @@ static void draw_read(TextCore_t *t)
 	uint8_t y = AREA_Y;
 
 	m->fresh = false;
-	ST7735S_FillRect(0, AREA_Y, LCD_WIDTH, (uint8_t)(AREA_END - AREA_Y), K_BG);
-	tag(2, y, STATE[m->state], fill[m->state], K_BG, K_BG);
+	PG_Tag(2, y, STATE[m->state], fill[m->state], K_BG, K_BG);
 	y = (uint8_t)(y + 14u);
 	if (w) {
 		char who[NAME_LEN + 4u], *o = who;
@@ -970,15 +964,15 @@ static void draw_read(TextCore_t *t)
 			*o++ = s[i];
 		*o = 0;
 		if (m->state == TC_IN) {
-			UI_PrintString("FROM", 2, y, K_SOFT, K_BG, 1);
-			UI_PrintString(who, 32, y, K_TEXT, K_BG, 1);
+			PG_Text("FROM", 2, y, K_SOFT, K_BG, 1);
+			PG_Text(who, 32, y, K_TEXT, K_BG, 1);
 			y = (uint8_t)(y + 12u);
 		}
 		s += w + 1u;
 	}
 	n = wrap(s, 20, l, 6);
 	for (unsigned i = 0; i < n; i++, y = (uint8_t)(y + LH))
-		UI_PrintString(l[i], 2, y, K_TEXT, K_BG, 1);
+		PG_Text(l[i], 2, y, K_TEXT, K_BG, 1);
 	bottom(t, m->state == TC_IN ? "1 ANSWER|EXIT BACK" : "|EXIT BACK");
 }
 
@@ -989,20 +983,19 @@ static void draw_type(TextCore_t *t)
 	unsigned n, max = t->te.max ? t->te.max : TXT_MAX, left = max > t->te.len ? max - t->te.len : 0;
 	uint8_t bar;
 
-	ST7735S_FillRect(0, AREA_Y, LCD_WIDTH, (uint8_t)(AREA_END - AREA_Y), K_BG);
-	ST7735S_FillRect(2, AREA_Y, (uint8_t)(LCD_WIDTH - 4u), 46, K_ACCENT);
-	ST7735S_FillRect(3, (uint8_t)(AREA_Y + 1u), (uint8_t)(LCD_WIDTH - 6u), 44, THEME_Mix(K_BG, K_BAR, 1, 2));
+	PG_Box(2, AREA_Y, LCD_WIDTH - 4u, 46, K_ACCENT, false);
+	PG_Box(3, AREA_Y + 1u, LCD_WIDTH - 6u, 44, THEME_Mix(K_BG, K_BAR, 1, 2), false);
 	TEXT_Line(&t->te, c, TXT_MAX);
 	n = wrap(c, 19, l, 4);
 	for (unsigned i = 0; i < n; i++)
-		UI_PrintString(l[i], 6, (uint8_t)(AREA_Y + 4u + LH * i), K_TEXT, THEME_Mix(K_BG, K_BAR, 1, 2), 1);
+		PG_Text(l[i], 6, (uint8_t)(AREA_Y + 4u + LH * i), K_TEXT, THEME_Mix(K_BG, K_BAR, 1, 2), 1);
 	bar = (uint8_t)((LCD_WIDTH - 4u) * t->te.len / max);
-	ST7735S_FillRect(2, (uint8_t)(AREA_Y + 50u), (uint8_t)(LCD_WIDTH - 4u), 3, K_FAINT);
+	PG_Box(2, AREA_Y + 50u, LCD_WIDTH - 4u, 3, K_FAINT, false);
 	if (bar)
-		ST7735S_FillRect(2, (uint8_t)(AREA_Y + 50u), bar, 3, left <= 5u ? K_WARN : K_ACCENT);
+		PG_Box(2, AREA_Y + 50u, bar, 3, left <= 5u ? K_WARN : K_ACCENT, false);
 	put(APPS_PutInt(b, (int)left), " LEFT");
-	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 2u - 6u * len_of(b)), (uint8_t)(AREA_Y + 57u), left <= 5u ? K_WARN : K_SOFT, K_BG, 1);
-	UI_PrintString(t->plain ? "WITHOUT YOUR NAME" : "WITH YOUR NAME", 2, (uint8_t)(AREA_Y + 72u), K_SOFT, K_BG, 1);
+	PG_Text(b, (uint8_t)(LCD_WIDTH - 2u - 6u * len_of(b)), (uint8_t)(AREA_Y + 57u), left <= 5u ? K_WARN : K_SOFT, K_BG, 1);
+	PG_Text(t->plain ? "WITHOUT YOUR NAME" : "WITH YOUR NAME", 2, (uint8_t)(AREA_Y + 72u), K_SOFT, K_BG, 1);
 	bottom(t, "MENU SEND|* DEL");
 }
 
@@ -1011,35 +1004,35 @@ static void draw_quick(TextCore_t *t)
 {
 	unsigned first = t->quick >= 7u ? t->quick - 6u : 0;
 
-	ST7735S_FillRect(0, AREA_Y, LCD_WIDTH, (uint8_t)(AREA_END - AREA_Y), K_BG);
 	for (unsigned i = 0; i < 7u && first + i < QUICKS; i++) {
 		uint8_t y = (uint8_t)(AREA_Y + 12u * i);
 		bool on = first + i == t->quick;
 		if (on)
-			ST7735S_FillRect(2, y, (uint8_t)(LCD_WIDTH - 4u), 11, K_SEL);
-		for (unsigned c = 0; on && c < 4u; c++)   /* the corners rounded off */
-			ST7735S_FillRect((uint8_t)(c & 1u ? LCD_WIDTH - 3u : 2u), (uint8_t)(c & 2u ? y + 10u : y), 1, 1, K_BG);
-		UI_PrintString(QUICK[first + i], 4, (uint8_t)(y + 2u), K_TEXT, on ? K_SEL : K_BG, 1);
+			PG_Box(2, y, LCD_WIDTH - 4u, 11, K_SEL, true);
+		PG_Text(QUICK[first + i], 4, (uint8_t)(y + 2u), K_TEXT, on ? K_SEL : K_BG, 1);
 	}
 	bottom(t, "MENU SEND|EXIT BACK");
 }
 
 void TC_Draw(TextCore_t *t, bool full)
 {
-	if (full || t->full) {
-		t->full = false;
-		t->redraw = true;
-		s_bar_sig = ~0u;
+	static uint8_t was;                  /* the badges follow the state */
+	uint8_t bar = (uint8_t)((RADIO_State() == RADIO_TX ? 1u : 0u) | (t->waiting ? 2u : 0u) | (t->rx_on ? 4u : 0u));
+
+	if (full) {
+		PG_Reset();
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, K_BG);
 	}
-	draw_bar(t);                         /* its badges follow the state, drawn only when it changes */
-	if (!t->redraw)
+	if (!full && !t->full && !t->redraw && bar == was)
 		return;
-	t->redraw = false;
+	was = bar;
+	t->full = t->redraw = false;
+	PG_Begin();
+	draw_bar(t);
 	if (t->view == V_TYPE) {
-		ST7735S_FillRect(0, (uint8_t)(INFO_Y - 1u), LCD_WIDTH, 10, K_BG);
-		UI_PrintString("NEW MESSAGE", 2, INFO_Y, K_SOFT, K_BG, 1);
+			PG_Text("NEW MESSAGE", 2, INFO_Y, K_SOFT, K_BG, 1);
 		draw_type(t);
+		PG_End();
 		return;
 	}
 	info_line(t);
@@ -1049,6 +1042,7 @@ void TC_Draw(TextCore_t *t, bool full)
 		draw_read(t);
 	else
 		draw_quick(t);
+	PG_End();
 }
 
 static void go(TextCore_t *t, uint8_t view)
@@ -1066,7 +1060,8 @@ AppsResult_t TC_Key(TextCore_t *t, KEY_Code_t k)
 			return APPS_STAY;
 		go(t, V_LIST);
 		if (r == TEXT_DONE) {
-			TC_Draw(t, true);
+			t->redraw = true;
+			TC_Draw(t, false);
 			send(t, t->edit);
 		}
 		return APPS_STAY;
@@ -1078,7 +1073,8 @@ AppsResult_t TC_Key(TextCore_t *t, KEY_Code_t k)
 			go(t, V_LIST);
 		else if (k == KEY_ACT_MENU) {
 			go(t, V_LIST);
-			TC_Draw(t, true);
+			t->redraw = true;
+			TC_Draw(t, false);
 			send(t, QUICK[t->quick]);
 		}
 		return APPS_STAY;

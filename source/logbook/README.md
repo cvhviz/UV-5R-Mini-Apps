@@ -3,8 +3,7 @@
 A log of radio contacts for Bandit on the UV-5R Mini. Version 1.1, category Tools, by @cvhviz.
 
 It builds for Bandit's app interface 1.212 (the build stamps 1.212), so it installs on Bandit 1.18 and later. The
-radio's clock and the awake hold need Bandit 1.25 (`SYS_FEATURE_CLOCK`, `SYS_FEATURE_AWAKE`); on an older system the app
-keeps its own clock as 1.0 did, and the radio may sleep while it is open. It was tried in the emulator only, not on a
+radio's clock needs Bandit 1.25 (`SYS_FEATURE_CLOCK`); on an older system the app keeps its own clock as 1.0 did. It was tried in the emulator only, not on a
 radio.
 
 What 1.1 changes:
@@ -167,13 +166,10 @@ every time Bandit Control connects), when a contact is added, and before every s
 On a system without `SYS_FEATURE_CLOCK` the app keeps its own clock as 1.0 did: a unix time and the `gAppsUptimeMs` at
 that moment, in the scratch RAM block. It lasts while the radio is on and nothing else takes the scratch RAM.
 
-### Awake
+### Sleep
 
-In `enter()`, when the system has `SYS_FEATURE_AWAKE`, the app calls `hold(true)`. The system then neither sleeps nor
-closes the app for SLEEP while LOGBOOK is open on the screen. The hold ends by itself when the app is left (the system
-clears it at every app's opening, `app.c`), so `leave()` does nothing for it. The system's hold also keeps the
-backlight lit (`light_wake()` while it is held, `app.c`), so with LOGBOOK open the screen stays on and uses the battery
-as it would with BACKLIGHT ALWAYS.
+Since 1.4 the app does not hold the radio awake: it kept the backlight on and used the battery. The radio sleeps as SLEEP
+is set, LOGBOOK stays open, and any key wakes it where it was.
 
 ### Dupes
 
@@ -275,7 +271,8 @@ they agree with the monitor's own `!time`.
 From the tree (`Open-UV5R-Mini-Bandit`, with `build/fw` and `build/site` built):
 
 ```
-export TOOLCHAIN=<the pi32v2 toolchain's bin> PI32V2_TOOLS=$TOOLCHAIN UV5R_APPS=<a checkout of UV-5R-Mini-Apps>
+export S=/private/tmp/claude-501/s/582106542543/scratchpad
+export PYTHON=/opt/homebrew/bin/python3 TOOLCHAIN=$S/pi32/bin PI32V2_TOOLS=$S/pi32/bin UV5R_APPS=$S/apps-main PATH=$S/pybin:$PATH
 python3 <this folder>/logbook_host.py
 node <this folder>/logbook_emu.mjs
 node <this folder>/logbook_emu.mjs --shots <this folder>/previews     # the pictures; logbook.png is written there too
@@ -318,8 +315,8 @@ loops as one each, and has more cases.
 
 - Not tried on a radio, and not over Bluetooth. Not tried with Bandit Control itself: its `!time` on connecting and its
   reading of the new lines are from the coordinator's description, not run here.
-- Tried only on this tree's system (Bandit 1.25, interface 1.212). Not tried on a system without `SYS_FEATURE_CLOCK` or
-  `SYS_FEATURE_AWAKE` (the app's own clock, sleep as before), with store revision 1, or without theme revisions 4 and 5.
+- Tried only on this tree's system (Bandit 1.25, interface 1.212). Not tried on a system without `SYS_FEATURE_CLOCK`
+  (the app's own clock), with store revision 1, or without theme revisions 4 and 5.
 - The app needs a build with the monitor (`ENABLE_REMOTE=1`, the default); without it `MON_Line` and `gMonApp` are not
   declared and it does not compile.
 - Opening LOGBOOK takes the scratch RAM, as TEXT and SDR do: an app in the background ends. Another user of the scratch
@@ -328,7 +325,6 @@ loops as one each, and has more cases.
   5 s, or if EXIT runs out of its 6 s.
 - The system's clock is lost at power-off. Without the cable, the time must be typed after each power-on (the date is
   filled in, and is right unless the radio was off past midnight UTC).
-- With the awake hold the backlight stays on while LOGBOOK is open (the system's choice, `app.c`).
 - Times are stored to the second and shown to the minute. There is no time zone other than UTC.
 - A name or a note can't be edited once the contact is saved; delete and log it again.
 - No export on the radio. Bandit Control reads `!app log` (its Logbook page) and writes ADIF or CSV.

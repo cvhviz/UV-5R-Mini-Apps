@@ -1,11 +1,11 @@
 {
   "name": "SAT",
   "title": "Sat",
-  "version": "1.3",
+  "version": "1.4",
   "category": "Listen",
   "description": "Hear FM satellites with the Doppler shift followed through the pass. After the Doppler firmware for the UV-K5. Receive only.",
   "source": "sat.c",
   "picture": "sat.png",
   "author": "@MegaTheLEGEND",
-  "news": "1.3: a squelch, and two simpler screens: choose the satellite, then follow the pass over the sky. Bandit's look. 4 and 6 set the highest angle."
+  "news": "1.4: No pop as the frequency follows the satellite, no blinking screens, and less battery used while it is quiet. 1.3: a squelch, and two simpler screens: choose the satellite, then follow the pass over the sky. Bandit's look. 4 and 6 set the highest angle."
 }

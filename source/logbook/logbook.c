@@ -9,7 +9,7 @@
  * record keeps the last time the app knew: when the clock is not set at opening, the set-time screen comes first with
  * that date filled in, so only the time is typed; EXIT skips it and contacts then have no time (--:--).
  *
- * Awake: while the app is open the radio does not go to sleep (SYS_FEATURE_AWAKE); it does again once it is left.
+ * Sleep: as SLEEP is set, with the app still open; a key wakes it where it was.
  *
  * Storage: 32 bytes a contact, 41 with a name (logcore.h): 127 without names in the 4076 bytes of SYS_FEATURE_STORE
  * revision 2, 99 with them. A 1.0 record (the same key, format 1) becomes a 1.1 record when it is loaded, every contact
@@ -26,7 +26,7 @@
 #include "app/monitor.h"
 #include "logcore.h"
 
-#define APP_VERSION "1.3"
+#define APP_VERSION "1.4"
 #define APP_AUTHOR  "@cvhviz"
 #define APP_SYSTEM  "1.0.24"
 
@@ -201,7 +201,10 @@ static uint8_t tag(uint8_t x, uint8_t y, const char *s, uint16_t fill, uint16_t 
 	return (uint8_t)(x + w);
 }
 
-static void text(const char *s, uint8_t x, uint8_t y, uint16_t fg, uint16_t bg) { UI_PrintString(s, x, y, fg, bg, 1); }
+#define PG_OPS 48u
+#include "page.h"
+
+static void text(const char *s, uint8_t x, uint8_t y, uint16_t fg, uint16_t bg) { PG_Text(s, x, y, fg, bg, 1); }
 static void text_right(const char *s, uint8_t y, uint16_t fg, uint16_t bg)
 {
 	text(s, (uint8_t)(LCD_WIDTH - 2u - 6u * len_of(s)), y, fg, bg);
@@ -221,14 +224,13 @@ static struct {
 	uint8_t     sel, top;                /* the list: the chosen one and the first shown, 0 the newest */
 	uint8_t     field;                   /* the form's row */
 	bool        typing;                  /* a field is being typed */
-	bool        redraw, full;
+	bool        redraw;
 	bool        leaving;                 /* EXIT waits for the save */
 	bool        first_clock;             /* the set-time screen came up at opening */
 	bool        name_auto;               /* the name is the one filled in, not typed */
 	char        filled[LB_NAME + 1u];    /* what was filled in */
 	uint32_t    leave_ms;
 	uint32_t    shown_min;               /* the minute the clock last showed */
-	uint32_t    bar_sig;
 	char        say[22];
 	uint32_t    say_ms;
 	uint16_t    say_color;
@@ -259,7 +261,7 @@ static void go(uint8_t view)
 {
 	S.view = view;
 	S.ask = ASK_NONE;
-	S.redraw = S.full = true;
+	S.redraw = true;
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -268,7 +270,6 @@ static void draw_bar(void)
 	char b[8];
 	const char *badge = b;
 	uint16_t fill = K_INFO;
-	uint32_t sig;
 
 	LB_Uint(b, count());
 	if (S.typing) {
@@ -276,17 +277,16 @@ static void draw_bar(void)
 		fill = K_WARN;
 	} else if (full())
 		badge = "FULL", fill = K_TX;
-	sig = (uint32_t)badge[0] | (uint32_t)badge[1] << 8 | (uint32_t)badge[2] << 16 | (uint32_t)S.typing << 24 | (uint32_t)fill << 25;
-	if (sig == S.bar_sig)
-		return;
-	S.bar_sig = sig;
-	UI_TitleBar("LOGBOOK", "");
-	tag((uint8_t)(12u + 6u * 7u + 4u), 1, badge, fill, K_BG, s_tags ? K_BG : K_BAR);
+	if (!PG_Own(0, 0, LCD_WIDTH, 0, 8))
+		UI_TitleBar("LOGBOOK", "");
+	PG_Tag((uint8_t)(12u + 6u * 7u + 4u), 1, badge, fill, K_BG, s_tags ? K_BG : K_BAR);
 }
 
 /* the bottom line: what was just said, or the keys */
 static void bottom(const char *keys)
 {
+	if (PG_Own(0, AREA_END, LCD_WIDTH, LCD_HEIGHT - AREA_END, pg_hash(S.say_ms ? S.say : keys, S.say_ms ? S.say_color : 0u)))
+		return;
 	ST7735S_FillRect(0, AREA_END, LCD_WIDTH, (uint8_t)(LCD_HEIGHT - AREA_END), K_BG);
 	if (S.say_ms)
 		UI_PrintPadded(S.say, 1, KEYS_Y, S.say_color, K_BG, 21);
@@ -309,7 +309,6 @@ static void bottom(const char *keys)
 /* the line under the bar: the clock at the left, something at the right */
 static void info_line(const char *left, uint16_t lc, const char *right, uint16_t rc)
 {
-	ST7735S_FillRect(0, (uint8_t)(INFO_Y - 1u), LCD_WIDTH, 10, K_BG);
 	text(left, 2, INFO_Y, lc, K_BG);
 	if (right && right[0])
 		text_right(right, INFO_Y, rc, K_BG);
@@ -363,14 +362,8 @@ static void draw_row(unsigned i, uint8_t y)
 	unsigned r = rec_at(i);
 
 	LB_Get(K->rec, r, &e);
-	ST7735S_FillRect(0, y, LCD_WIDTH, ROW_H, K_BG);
-	ST7735S_FillRect(2, y, (uint8_t)(LCD_WIDTH - 4u), (uint8_t)(ROW_H - 2u), bg);
-	if (on) {                            /* the corners rounded off */
-		ST7735S_FillRect(2, y, 1, 1, K_BG);
-		ST7735S_FillRect((uint8_t)(LCD_WIDTH - 3u), y, 1, 1, K_BG);
-		ST7735S_FillRect(2, (uint8_t)(y + ROW_H - 3u), 1, 1, K_BG);
-		ST7735S_FillRect((uint8_t)(LCD_WIDTH - 3u), (uint8_t)(y + ROW_H - 3u), 1, 1, K_BG);
-	}
+	if (on)
+		PG_Box(2, y, LCD_WIDTH - 4u, ROW_H - 2u, bg, true);
 	text(e.call, 5, (uint8_t)(y + 1u), K_TEXT, bg);
 	if (e.name[0]) {                     /* beside the call, as much as fits before the time */
 		unsigned x = 5u + 6u * len_of(e.call) + 6u, fit = x < 92u ? (92u - x) / 6u : 0;
@@ -388,7 +381,7 @@ static void draw_row(unsigned i, uint8_t y)
 	LB_Put(LB_Put(o, " "), LB_ModeName(e.mode));
 	text(b, 5, (uint8_t)(y + 11u), on ? K_TEXT : K_SOFT, bg);
 	if (dupe_at(r, &e))                  /* in the date's place: a dupe is within the day anyway */
-		tag((uint8_t)(LCD_WIDTH - 2u - tag_w("DUPE")), (uint8_t)(y + 10u), "DUPE", K_WARN, K_BG, bg);
+		PG_Tag((uint8_t)(LCD_WIDTH - 2u - tag_w("DUPE")), (uint8_t)(y + 10u), "DUPE", K_WARN, K_BG, bg);
 	else if (e.time) {
 		LbDate_t d;
 		LB_Date(e.time, &d);
@@ -404,7 +397,6 @@ static void draw_list(void)
 	unsigned n = count();
 
 	list_info();
-	ST7735S_FillRect(0, AREA_Y, LCD_WIDTH, (uint8_t)(AREA_END - AREA_Y), K_BG);
 	if (!n) {
 		text_mid("NO CONTACTS YET", 54, K_DIM);
 		text_mid("MENU: A NEW ONE", 68, K_SOFT);
@@ -421,8 +413,8 @@ static void draw_list(void)
 		draw_row(S.top + k, (uint8_t)(AREA_Y + ROW_H * k));
 	if (n > ROWS) {                      /* where the shown ones are: a thin bar at the right */
 		uint8_t h = (uint8_t)((AREA_END - AREA_Y - 2u) * ROWS / n), y = (uint8_t)(AREA_Y + (AREA_END - AREA_Y - 2u - h) * S.top / (n - ROWS));
-		ST7735S_FillRect((uint8_t)(LCD_WIDTH - 1u), AREA_Y, 1, (uint8_t)(AREA_END - AREA_Y - 2u), K_FAINT);
-		ST7735S_FillRect((uint8_t)(LCD_WIDTH - 1u), y, 1, h ? h : 1, K_DIM);
+		PG_Box(LCD_WIDTH - 1u, AREA_Y, 1, AREA_END - AREA_Y - 2u, K_FAINT, false);
+		PG_Box(LCD_WIDTH - 1u, y, 1, h ? h : 1u, K_DIM, false);
 	}
 	bottom(full() ? "* DELETE|1 OPEN" : "MENU NEW|1 OPEN");
 }
@@ -442,9 +434,8 @@ static void draw_view(void)
 	o = LB_Uint(LB_Put(b, "CONTACT "), r + 1u);
 	LB_Uint(LB_Put(o, " OF "), count());
 	info_line(b, K_SOFT, 0, 0);
-	ST7735S_FillRect(0, AREA_Y, LCD_WIDTH, (uint8_t)(AREA_END - AREA_Y), K_BG);
 	if (len_of(e.call) <= 10u)
-		UI_PrintString(e.call, 4, (uint8_t)(y + 1u), K_TEXT, K_BG, 2);
+		PG_Text(e.call, 4, (uint8_t)(y + 1u), K_TEXT, K_BG, 2);
 	else
 		text(e.call, 4, (uint8_t)(y + 5u), K_TEXT, K_BG);
 	y = (uint8_t)(y + 20u);
@@ -489,7 +480,7 @@ static void draw_view(void)
 			LB_Uint(o, t.d);
 		}
 		text(b, (uint8_t)(4u + tag_w("DUPE") + 4u), y, K_WARN, K_BG);
-		tag(4, (uint8_t)(y - 1u), "DUPE", K_WARN, K_BG, K_BG);
+		PG_Tag(4, (uint8_t)(y - 1u), "DUPE", K_WARN, K_BG, K_BG);
 	}
 	bottom("* DELETE|EXIT BACK");
 }
@@ -539,10 +530,10 @@ static void draw_field(unsigned f)
 	uint16_t bg = typing ? THEME_Mix(K_BG, K_BAR, 1, 2) : on ? K_SEL : K_BG;
 	char b[24];
 
-	ST7735S_FillRect(0, y, LCD_WIDTH, FORM_H, K_BG);
-	ST7735S_FillRect(0, y, LCD_WIDTH, (uint8_t)(FORM_H - 1u), bg);
+	if (bg != K_BG)
+		PG_Box(0, y, LCD_WIDTH, FORM_H - 1u, bg, false);
 	if (typing)
-		ST7735S_FillRect(0, y, 2, (uint8_t)(FORM_H - 1u), K_ACCENT);
+		PG_Box(0, y, 2, FORM_H - 1u, K_ACCENT, false);
 	if (f == F_SAVE) {
 		const char *s = full() ? "LOG FULL" : "SAVE CONTACT";
 		text(s, (uint8_t)((LCD_WIDTH - 6u * len_of(s)) / 2u), (uint8_t)(y + 2u), on ? K_TEXT : K_SOFT, bg);
@@ -584,7 +575,6 @@ static void draw_form(void)
 	form_info();
 	for (unsigned f = 0; f < F_ROWS; f++)
 		draw_field(f);
-	ST7735S_FillRect(0, (uint8_t)(AREA_Y + FORM_H * F_ROWS), LCD_WIDTH, (uint8_t)(AREA_END - AREA_Y - FORM_H * F_ROWS), K_BG);
 	if (S.typing)
 		bottom("MENU OK|* DEL");
 	else if (S.field == F_SAVE)
@@ -603,7 +593,6 @@ static void draw_clock(void)
 	unsigned n = len_of(S.clk), k = 0;
 
 	info_line(S.first_clock ? "CLOCK NOT SET" : "SET THE UTC TIME", S.first_clock ? K_WARN : K_SOFT, 0, 0);
-	ST7735S_FillRect(0, AREA_Y, LCD_WIDTH, (uint8_t)(AREA_END - AREA_Y), K_BG);
 	label("NOW", (uint8_t)(AREA_Y + 2u), K_SOFT);
 	clock_text(now_b);
 	if (!now())
@@ -615,11 +604,11 @@ static void draw_clock(void)
 			b[i] = k < n ? S.clk[k] : k == n ? '_' : ' ', k++;
 		b[i + 1u] = 0;
 	}
-	ST7735S_FillRect(2, (uint8_t)(AREA_Y + 18u), (uint8_t)(LCD_WIDTH - 4u), 42, K_ACCENT);
-	ST7735S_FillRect(3, (uint8_t)(AREA_Y + 19u), (uint8_t)(LCD_WIDTH - 6u), 40, THEME_Mix(K_BG, K_BAR, 1, 2));
+	PG_Box(2, AREA_Y + 18u, LCD_WIDTH - 4u, 42, K_ACCENT, false);
+	PG_Box(3, AREA_Y + 19u, LCD_WIDTH - 6u, 40, THEME_Mix(K_BG, K_BAR, 1, 2), false);
 	b[10] = 0;                           /* the date, then the time, large */
-	UI_PrintString(b, 4, (uint8_t)(AREA_Y + 22u), K_TEXT, THEME_Mix(K_BG, K_BAR, 1, 2), 2);
-	UI_PrintString(b + 11, 34, (uint8_t)(AREA_Y + 40u), K_TEXT, THEME_Mix(K_BG, K_BAR, 1, 2), 2);
+	PG_Text(b, 4, (uint8_t)(AREA_Y + 22u), K_TEXT, THEME_Mix(K_BG, K_BAR, 1, 2), 2);
+	PG_Text(b + 11, 34, (uint8_t)(AREA_Y + 40u), K_TEXT, THEME_Mix(K_BG, K_BAR, 1, 2), 2);
 	if (n == 8u) {                       /* the last known date is there: the time is what is left */
 		text("TYPE THE UTC TIME,", 2, (uint8_t)(AREA_Y + 64u), K_SOFT, K_BG);
 		text("* TO CHANGE THE DATE", 2, (uint8_t)(AREA_Y + 74u), K_SOFT, K_BG);
@@ -636,10 +625,8 @@ static void draw_ask(void)
 	char b[24];
 	uint16_t box = K_BG;
 
-	ST7735S_FillRect(6, 44, (uint8_t)(LCD_WIDTH - 12u), 40, K_TX);
-	ST7735S_FillRect(7, 45, (uint8_t)(LCD_WIDTH - 14u), 38, box);
-	for (unsigned i = 0; i < 4u; i++)    /* the corners rounded off */
-		ST7735S_FillRect((uint8_t)(i & 1u ? LCD_WIDTH - 7u : 6u), (uint8_t)(i & 2u ? 83u : 44u), 1, 1, K_BG);
+	PG_Box(6, 44, LCD_WIDTH - 12u, 40, K_TX, true);
+	PG_Box(7, 45, LCD_WIDTH - 14u, 38, box, false);
 	if (S.ask == ASK_DELETE) {
 		LbEntry_t e;
 		LB_Get(K->rec, rec_at(S.sel), &e);
@@ -655,16 +642,19 @@ static void draw_ask(void)
 
 static void draw(bool full)
 {
-	if (full || S.full) {
-		S.full = false;
+	static bool asked;
+
+	if (full || asked != (S.ask != ASK_NONE)) {   /* a question lies on the page: with it and after it, all of it again */
 		S.redraw = true;
-		S.bar_sig = ~0u;
+		PG_Reset();
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, K_BG);
 	}
-	draw_bar();
 	if (!S.redraw)
 		return;
 	S.redraw = false;
+	asked = S.ask != ASK_NONE;
+	PG_Begin();
+	draw_bar();
 	switch (S.view) {
 	case V_FORM:  draw_form(); break;
 	case V_VIEW:  draw_view(); break;
@@ -673,6 +663,7 @@ static void draw(bool full)
 	}
 	if (S.ask)                           /* over the view it asks about */
 		draw_ask();
+	PG_End();
 }
 
 /* ------------------------------------------------------------------ keys */
@@ -813,7 +804,7 @@ static AppsResult_t form_key(KEY_Code_t k)
 		if (r == TEXT_EDITING)
 			return APPS_STAY;
 		S.typing = false;
-		S.bar_sig = ~0u;
+		S.redraw = true;
 		if (S.field == F_CALL && r == TEXT_CANCEL && !S.e.call[0]) {
 			go(V_LIST);                  /* EXIT before a letter: no contact after all */
 			return APPS_STAY;
@@ -942,7 +933,7 @@ static AppsResult_t key(KEY_Code_t k)
 			go(V_LIST);
 		else if (k == KEY_EXIT) {
 			S.ask = ASK_NONE;
-			S.full = true;
+			S.redraw = true;
 		}
 		return APPS_STAY;
 	}
@@ -1086,7 +1077,6 @@ static void enter(void)
 	uint8_t *p = SCRATCH_Get(&len);
 	const StorageFeature_t *st = (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, 1u);
 	const ClockFeature_t *ck = (const ClockFeature_t *)SYS_Feature(SYS_FEATURE_CLOCK, 1u);
-	const AwakeFeature_t *aw = (const AwakeFeature_t *)SYS_Feature(SYS_FEATURE_AWAKE, 1u);
 	bool kept, moved = false;
 
 	memset(&S, 0, sizeof S);
@@ -1126,9 +1116,7 @@ static void enter(void)
 	s_prev_mon = gMonApp;
 	gMonApp = mon;
 	S.view = V_LIST;
-	S.redraw = S.full = true;
-	if (aw && aw->size >= sizeof *aw && aw->hold)
-		aw->hold(true);                  /* no sleep while open: the system ends it when the app is left */
+	S.redraw = true;
 	if (!now()) {                        /* the clock first, from the last date known */
 		S.view = V_CLOCK;
 		S.first_clock = true;
@@ -1187,4 +1175,4 @@ static AppsResult_t tick(bool full)
 USER_APP("LOGBOOK", enter, key, tick, leave,
 	"MENU  NEW CONTACT\nUP/DN  PICK\n1  OPEN\n*  DELETE\n0  SET CLOCK\nEXIT  LEAVE\nNEW CONTACT:\nUP/DN  FIELD\nMENU  EDIT/SAVE\n"
 	"*  DELETE CHAR\nF  123/ABC\n1  / IN A CALL\nGOOD TO KNOW:\nTIMES ARE UTC.\nA KNOWN CALL FILLS IN ITS NAME.\n"
-	"DUPE IS THE SAME CALL AND BAND WITHIN 24 HOURS.\nTHE RADIO STAYS AWAKE.");
+	"DUPE IS THE SAME CALL AND BAND WITHIN 24 HOURS.");

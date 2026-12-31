@@ -21,7 +21,7 @@
 #include "ui/theme.h"
 #include "ui/level.h"
 
-#define APP_VERSION "1.4"
+#define APP_VERSION "1.5"
 
 /* ------------------------------------------------------------------ the look: the system's (as LOGBOOK, RANGE, FOX HUNT) */
 static uint16_t C[THEME_COUNT + 1u];
@@ -96,73 +96,124 @@ static void keys(const char *k)
 	}
 }
 
-/* a row, drawn when its words changed: what at the left, what at the right */
+/* Nothing is cleared and then drawn again: that is seen as a blink. Letters are drawn over the ones before them (their cells
+ * have a background), and only what is left over beside them is cleared. */
 #define ROWS 8u
 static char     s_was[ROWS][2][22];
 static uint16_t s_was_c[ROWS][2];
+static struct { uint32_t sig; uint8_t x, w; } s_pill[4];
+static int8_t   s_lit;
+static bool     s_bar;
 
+/* keeps s; true: it is not what was drawn. *n: how many letters that had */
+static bool changed(unsigned r, unsigned k, const char *s, uint16_t c, unsigned *n)
+{
+	bool same = s_was_c[r][k] == c;
+	unsigned i = 0;
+
+	*n = len_of(s_was[r][k]);
+	do {
+		same = same && s_was[r][k][i] == s[i];
+		s_was[r][k][i] = s[i];
+	} while (s[i++] && i < 22u);
+	s_was_c[r][k] = c;
+	return !same;
+}
+
+/* a row: what at the left, what at the right */
 static void row(unsigned n, uint8_t y, const char *l, uint16_t lc, const char *r, uint16_t rc)
 {
-	const char *p[2] = { l, r };
-	uint16_t c[2] = { lc, rc };
-	bool same = true;
+	unsigned had, len = len_of(l);
 
-	for (unsigned k = 0; k < 2u; k++) {
-		unsigned i = 0;
-		same = same && s_was_c[n][k] == c[k];
-		do {
-			same = same && s_was[n][k][i] == p[k][i];
-			s_was[n][k][i] = p[k][i];
-		} while (p[k][i++] && i < 22u);
-		s_was_c[n][k] = c[k];
-	}
-	if (same)
-		return;
-	clear(0, (uint8_t)(y - 1u), LCD_WIDTH, 10);
-	if (l[0])
+	if (changed(n, 0, l, lc, &had)) {
+		if (had > len)
+			clear((uint8_t)(2u + 6u * len), y, (uint8_t)(6u * (had - len)), 8);
 		text(2, y, l, lc);
-	if (r[0])
+	}
+	len = len_of(r);
+	if (changed(n, 1, r, rc, &had)) {
+		if (had > len)
+			clear((uint8_t)(LCD_WIDTH - 2u - 6u * had), y, (uint8_t)(6u * (had - len)), 8);
 		right(y, r, rc);
+	}
 }
 
 static void big(unsigned n, uint8_t y, const char *s, uint16_t c, const char *unit)
 {
-	bool same = s_was_c[n][0] == c;
-	unsigned i = 0;
+	unsigned had, len = len_of(s), end, was;
 
-	do {
-		same = same && s_was[n][0][i] == s[i];
-		s_was[n][0][i] = s[i];
-	} while (s[i++] && i < 22u);
-	s_was_c[n][0] = c;
-	if (same)
+	if (!changed(n, 0, s, c, &had))
 		return;
-	clear(0, y, LCD_WIDTH, 17);
 	UI_PrintString(s, 4, y, c, K_BG, 2);
-	text((uint8_t)(7u + 12u * len_of(s)), (uint8_t)(y + 7u), unit, K_SOFT);
+	if (had == len)
+		return;
+	end = 4u + 12u * len;                /* the unit moves with it */
+	was = 7u + 12u * had + 6u * len_of(unit);
+	if (was > end)
+		clear((uint8_t)end, y, (uint8_t)((was > LCD_WIDTH ? LCD_WIDTH : was) - end), 16);
+	if (unit[0])
+		text((uint8_t)(end + 3u), (uint8_t)(y + 7u), unit, K_SOFT);
+}
+
+/* badge n, from x on, or up to x at the right; "" for none */
+static void pill(unsigned n, bool to, uint8_t x, uint8_t y, const char *s, uint16_t fill, uint16_t fg)
+{
+	uint32_t sig = 2166136261u ^ fill;
+	uint8_t  w = s[0] ? tag_w(s) : 0, was = s_pill[n].w, from = s_pill[n].x;
+
+	for (const char *p = s; *p; p++)
+		sig = (sig ^ (uint8_t)*p) * 16777619u;
+	if (sig == s_pill[n].sig)
+		return;
+	x = to ? (uint8_t)(x - w) : x;
+	if (was > w)
+		clear(to ? from : (uint8_t)(x + w), (uint8_t)(y - 1u), (uint8_t)(was - w), 11);
+	if (w)
+		tag(x, y, s, fill, fg);
+	s_pill[n].sig = sig;
+	s_pill[n].x = x;
+	s_pill[n].w = w;
 }
 
 static void all_again(void)
 {
 	clear(0, 0, LCD_WIDTH, LCD_HEIGHT);
 	for (unsigned i = 0; i < ROWS; i++)
-		s_was[i][0][0] = s_was[i][1][0] = 1;   /* no text starts so */
+		s_was[i][0][0] = s_was[i][1][0] = 1, s_was[i][0][1] = s_was[i][1][1] = 0;   /* no text starts so */
+	memset(s_pill, 0, sizeof s_pill);
+	s_lit = -1;
+	s_bar = false;
 }
 
 static void title(const char *name, const char *badge, uint16_t fill, uint16_t fg)
 {
-	UI_TitleBar(name, "");
-	tag((uint8_t)(UI_BAR_RIGHT_END - 1u - tag_w(badge)), 1, badge, fill, fg);
+	if (!s_bar)
+		UI_TitleBar(name, "");
+	s_bar = true;
+	pill(0, true, UI_BAR_RIGHT_END - 1u, 1, badge, fill, fg);
 }
 
-/* as WX ALERT's: 30 segments from red, weak, to green, strong */
+/* as WX ALERT's: 30 segments from red, weak, to green, strong. Only those that change */
 static void level_bar(uint8_t y, uint8_t h, int dbm)
 {
 	int lit = (dbm + 130) * 30 / 90;
 
+	lit = lit < 0 ? 0 : lit > 30 ? 30 : lit;
 	for (int i = 0; i < 30; i++)
-		ST7735S_FillRect((uint8_t)(4 + 4 * i), y, 3, h,
-		                 i >= lit ? THEME_Mix(K_BG, K_DIM, 1u, 4u) : LEVEL_Color(3 * i - 127, K_TX, K_WARN, K_RX));
+		if (s_lit < 0 || (i < lit) != (i < s_lit))
+			ST7735S_FillRect((uint8_t)(4 + 4 * i), y, 3, h,
+			                 i >= lit ? THEME_Mix(K_BG, K_DIM, 1u, 4u) : LEVEL_Color(3 * i - 127, K_TX, K_WARN, K_RX));
+	s_lit = (int8_t)lit;
+}
+
+/* the level as it is written: the first digit that dances is not worth a drawing */
+static int steady(int dbm)
+{
+	static int was;
+
+	if (dbm > was + 1 || dbm < was - 1 || s_lit < 0)
+		was = dbm;
+	return was;
 }
 
 
@@ -171,13 +222,15 @@ static bool     s_coast;
 static uint16_t s_ms;
 
 /* ------------------------------------------------------------------ the squelch: the app's own, as the receiver is held by RADIO_Probe* */
-/* Quiet, the app still listens (RADIO_ProbeListen: with that off the system takes the receiver to the radio's own frequency, to
- * watch it for calls) and only the chip's sound is off (REG_47 bits 8-11). It opens on a level some dB over the noise here, with the chip's
- * noise reading (REG_65) under the limit the radio's own squelch has (REG_4F: open 50, close 55). 0: always open. */
+/* Quiet, the chip still receives and only its sound is off (REG_47 bits 8-11); after AMP_MS of that the speaker's amplifier is off too
+ * (RADIO_ProbeListen(0)), as on the main screen: it takes power all the time it is on. The app says that the receiver is its own
+ * (USER_APP_RX), or the system would then take it to the radio's own frequency. It opens on a level some dB over the noise here,
+ * with the chip's noise reading (REG_65) under the limit the radio's own squelch has (REG_4F: open 50, close 55). 0: always open. */
 #define SQ_MOST   5u
 #define REG_AF    0x47u
 #define AF_BITS   0x0F00u
 #define SQ_MS     50u
+#define AMP_MS    20000u                 /* not sooner: the sound is there at once while people talk by turns */
 #define SQ_NOISE_OPEN  50u
 #define SQ_NOISE_CLOSE 55u
 #define SQ_FLOOR  80                     /* -120 dBm: what the noise is taken for at first */
@@ -185,22 +238,49 @@ static uint16_t s_ms;
 
 static struct {
 	uint8_t  level, kept;
-	bool     open;
+	bool     open, on, amp;              /* heard; the receiver is set up; the amplifier is on */
 	uint8_t  in, out;
 	uint16_t af;                         /* REG_47 with the sound on */
-	uint32_t freq, next;
+	uint32_t freq, next, quiet;          /* quiet: since when */
 	int      raw, floor;                 /* half dB from -160 dBm; the noise in 16ths of that */
 } Q;
+static const LightFeature_t *s_light;
 
 static int sq_dbm(void) { return Q.raw / 2 - 160; }
 
-/* the receiver on f, with the sound on or off */
+/* the receiver on f, with the sound on or off. The whole set-up (RADIO_ProbeListen) takes the power off the chip's audio output for a
+ * moment, which the speaker's amplifier makes a pop of: so only when it has to be. From one channel to the next that output stays on, as the
+ * system does it (BK4819_RxRetune). */
+static void sq_whole(uint32_t f)
+{
+	uint8_t mod = gVfo.mod;
+
+	gVfo.mod = MOD_FM;                   /* a side on AM would be heard as AM here */
+	RADIO_ProbeListen(f);
+	gVfo.mod = mod;
+	Q.af = BK4819_ReadRegister(REG_AF);
+	Q.amp = true;
+}
+
+static void sq_sound(void)
+{
+	if (Q.amp)
+		BK4819_WriteRegister(REG_AF, Q.open ? Q.af : (uint16_t)(Q.af & ~AF_BITS));
+	if (s_light)
+		s_light->led(false, Q.open);     /* the green LED is for what is heard, not lit all the time */
+}
+
 static void sq_listen(uint32_t f)
 {
-	RADIO_ProbeListen(f);
-	Q.af = BK4819_ReadRegister(REG_AF);
-	if (!Q.open)
-		BK4819_WriteRegister(REG_AF, (uint16_t)(Q.af & ~AF_BITS));
+	if (!Q.on || (Q.open && !Q.amp))
+		sq_whole(f);
+	else {
+		BK4819_SetFrequency(f);
+		BK4819_WriteRegister(0x30, 0x0200);
+		BK4819_WriteRegister(0x30, 0xBFF1);
+	}
+	Q.on = true;
+	sq_sound();
 	Q.next = gAppsUptimeMs + SQ_MS;
 }
 
@@ -208,10 +288,10 @@ static void sq_open(bool on)
 {
 	Q.open = on;
 	Q.in = Q.out = 0;
-	if (Q.af & AF_BITS)
-		BK4819_WriteRegister(REG_AF, on ? Q.af : (uint16_t)(Q.af & ~AF_BITS));
-	else
-		sq_listen(Q.freq);
+	Q.quiet = gAppsUptimeMs;
+	if (on && !Q.amp)
+		sq_whole(Q.freq);
+	sq_sound();
 }
 
 /* to f; afresh: another station, so quiet until it is heard */
@@ -219,13 +299,18 @@ static void sq_tune(uint32_t f, bool afresh)
 {
 	Q.freq = f;
 	if (afresh) {
+		if (Q.open && Q.level) {
+			Q.open = false;
+			sq_sound();
+		}
 		Q.floor = SQ_FLOOR * 16;
 		Q.open = Q.level == 0;
 		Q.in = Q.out = 0;
+		Q.quiet = gAppsUptimeMs;
 	}
 	sq_listen(f);
 	if (afresh)
-		Q.raw = RADIO_ProbeLevel();
+		Q.raw = BK4819_GetRSSI();
 }
 
 /* true: it opened or closed */
@@ -237,7 +322,11 @@ static bool sq_tick(void)
 	if ((int32_t)(gAppsUptimeMs - Q.next) < 0)
 		return false;
 	Q.next = gAppsUptimeMs + SQ_MS;
-	r = RADIO_ProbeLevel();
+	r = BK4819_GetRSSI();
+	if (Q.amp && !Q.open && gAppsUptimeMs - Q.quiet >= AMP_MS) {
+		RADIO_ProbeListen(0);
+		Q.amp = false;
+	}
 	noise = BK4819_ReadRegister(0x65) & 0x7Fu;
 	Q.raw = (Q.raw * 3 + r + 2) / 4;
 	if (!Q.level) {
@@ -278,6 +367,8 @@ static void sq_begin(uint8_t level)
 	if (st && st->load(KEEP_KEY, &level, 1) == 1u && level <= SQ_MOST)
 		Q.level = level;
 	Q.kept = Q.level;
+	Q.on = Q.amp = Q.open = false;
+	s_light = (const LightFeature_t *)SYS_Feature(SYS_FEATURE_LIGHT, 1);
 	RADIO_ProbeBegin();
 }
 
@@ -332,23 +423,17 @@ static const char *what(void)
 
 static void draw(bool full)
 {
-	static bool was_open;
-	static uint8_t was_sq;
+	uint16_t grey = THEME_Mix(K_BG, K_DIM, 1, 3);
 	char b[24], u[24];
-	int dbm = sq_dbm();
 	bool two = duplex(s_ch);
+	int dbm;
 
 	if (full) {
 		all_again();
 		keys("* 16|= SIDE|MENU SQ");
 	}
-	if (full || was_open != Q.open) {
-		was_open = Q.open;
-		if (Q.open)
-			title("MARINE", "RX", K_RX, K_BG);
-		else
-			title("MARINE", "QUIET", THEME_Mix(K_BG, K_DIM, 1, 3), K_TEXT);
-	}
+	dbm = steady(sq_dbm());
+	title("MARINE", Q.open ? "RX" : "QUIET", Q.open ? K_RX : grey, Q.open ? K_BG : K_TEXT);
 	row(0, INFO_Y, what(), s_ch == 16 ? K_WARN : K_SOFT, "", K_SOFT);
 	b[0] = 'C';
 	b[1] = 'H';
@@ -356,28 +441,15 @@ static void draw(bool full)
 	b[3] = s_typed_n ? (char)('0' + s_typed) : (char)('0' + s_ch / 10u);
 	b[4] = s_typed_n ? '_' : (char)('0' + s_ch % 10u);
 	b[5] = 0;
-	{
-		static bool was_two, was_coast;
-		if (full || s_was[1][0][3] != b[3] || s_was[1][0][4] != b[4] || was_two != two || was_coast != s_coast) {
-			const char *t = !two ? "SIMPLEX" : s_coast ? "COAST" : "SHIP";
-			uint16_t fill = !two ? THEME_Mix(K_BG, K_DIM, 1, 3) : s_coast ? K_ACCENT : K_INFO;
-			s_was[1][0][0] = 1;
-			big(1, 29, b, s_typed_n ? K_WARN : K_ACCENT, "");
-			tag((uint8_t)(LCD_WIDTH - 2u - tag_w(t)), 33, t, fill, two ? K_BG : K_TEXT);
-			was_two = two;
-			was_coast = s_coast;
-		}
-	}
+	big(1, 29, b, s_typed_n ? K_WARN : K_ACCENT, "");
+	pill(1, true, LCD_WIDTH - 2u, 33, !two ? "SIMPLEX" : s_coast ? "COAST" : "SHIP",
+	     !two ? grey : s_coast ? K_ACCENT : K_INFO, two ? K_BG : K_TEXT);
 	APPS_FormatMhz(b, freq());
 	big(2, 51, b, K_TEXT, "MHZ");
 	Put(PutInt(b, dbm), " DBM");
 	row(3, 78, "SIGNAL", K_SOFT, b, K_TEXT);
-	if (full || was_sq != Q.level) {
-		was_sq = Q.level;
-		sq_name(u);
-		clear(0, 101, LCD_WIDTH, 11);
-		tag(4, 102, u, Q.level ? K_INFO : K_WARN, K_BG);
-	}
+	sq_name(u);
+	pill(2, false, 4, 102, u, Q.level ? K_INFO : K_WARN, K_BG);
 	level_bar(89, 8, dbm);
 }
 
@@ -444,6 +516,6 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_FULL("MARINE", enter, key, tick, leave, false, false,
+USER_APP_RX("MARINE", enter, key, tick, leave,
 	"0-9  CHANNEL\nUP/DN  NEXT\n*  CHANNEL 16\n=  SHIP/COAST\nMENU  SQUELCH\nEXIT  LEAVE\nTWO SIDES:\n"
-	"ON TWO-WAY CHANNELS THE COAST SENDS 4.6 MHZ HIGHER.", 0);
+	"ON TWO-WAY CHANNELS THE COAST SENDS 4.6 MHZ HIGHER.");

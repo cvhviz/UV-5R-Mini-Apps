@@ -30,6 +30,9 @@
 #include <stddef.h>
 #include "samedec.h"
 
+/* small before fast: over 16 KB an app runs from another place of the flash (module/map.h MAP_BIG) */
+#pragma clang attribute push(__attribute__((minsize)), apply_to = function)
+
 void *malloc(size_t n);                  /* the app's heap (Bandit 1.18): freed again when the app goes */
 void free(void *p);
 
@@ -93,18 +96,25 @@ static void palette(void)
 static uint8_t tag_w(const char *s) { return s_tags ? s_tags->tag_w(s) : (uint8_t)(6u * len_of(s) + 3u); }
 
 /* a badge, the system's where it has them; the x after it */
-static uint8_t tag(uint8_t x, uint8_t y, const char *s, uint16_t fill, uint16_t fg)
+static uint8_t tag(uint8_t x, uint8_t y, const char *s, uint16_t fill, uint16_t fg, uint16_t around)
 {
 	uint8_t w = tag_w(s);
 
 	if (x + w > LCD_WIDTH)
 		return x;
 	if (s_tags)
-		return s_tags->tag(x, y, s, fill, fg, K_BG);
+		return s_tags->tag(x, y, s, fill, fg, around);
 	ST7735S_FillRect(x, y, w, 9, fill);
 	UI_PrintString(s, (uint8_t)(x + 2), (uint8_t)(y + 1), fg, fill, 1);
 	return (uint8_t)(x + w);
 }
+
+#define PG_OPS 40u
+#include "page.h"
+
+/* on the background; PG_FN: these are called from many places */
+PG_FN void at(const char *s, uint8_t x, uint8_t y, uint16_t c) { PG_Text(s, x, y, c, K_BG, 1); }
+PG_FN uint8_t badge(uint8_t x, uint8_t y, const char *s, uint16_t fill) { return PG_Tag(x, y, s, fill, K_BG, K_BG); }
 
 static char     s_say[22];               /* a line on the bottom for a while, in place of the keys */
 static uint16_t s_say_ms, s_say_color;
@@ -121,6 +131,10 @@ static void say(const char *t, uint16_t color)
 
 static void bottom(const char *keys)
 {
+	const char *what = s_say_ms ? s_say : keys;
+
+	if (PG_Own(0, AREA_END, LCD_WIDTH, LCD_HEIGHT - AREA_END, pg_hash(what, s_say_ms ? s_say_color : 0u)))
+		return;
 	ST7735S_FillRect(0, AREA_END, LCD_WIDTH, (uint8_t)(LCD_HEIGHT - AREA_END), K_BG);
 	if (s_say_ms)
 		UI_PrintPadded(s_say, 1, KEYS_Y, s_say_color, K_BG, 21);
@@ -565,13 +579,11 @@ static bool     s_redraw, s_needs, s_mode, s_as_mode, s_exit;
 static uint16_t s_level, s_ms;
 static uint8_t  s_looks;                 /* how often all seven were looked at (~LB) */
 static uint16_t s_all[NCH];              /* their levels then */
-static uint32_t s_bar_sig = ~0u;
 
 static void draw_bar(void)
 {
 	const char *right;
 	uint16_t fill = K_DIM;
-	uint32_t sig;
 
 	if (s_needs)
 		right = "1.25", fill = K_WARN;
@@ -581,36 +593,44 @@ static void draw_bar(void)
 		right = "RX", fill = K_RX;       /* receive only, and hearing */
 	else
 		right = "WAIT", fill = K_WARN;   /* the sound not had yet (tried again each second) */
-	sig = (uint32_t)(right[0] | right[1] << 8 | right[3] << 16) | (uint32_t)s_view << 24;
-	if (sig == s_bar_sig)
-		return;
-	s_bar_sig = sig;
-	UI_TitleBar("WX ALERT", "");
-	tag((uint8_t)(UI_BAR_RIGHT_END - 1u - tag_w(right)), 1, right, fill, K_BG);
+	if (!PG_Own(0, 0, LCD_WIDTH, 0, 8))
+		UI_TitleBar("WX ALERT", "");
+	badge((uint8_t)(UI_BAR_RIGHT_END - 1u - tag_w(right)), 1, right, fill);
 }
 
 static void draw_needs(void)
 {
-	ST7735S_FillRect(0, 14, LCD_WIDTH, (uint8_t)(AREA_END - 14u), K_BG);
-	UI_PrintString("NEEDS BANDIT 1.25", 13, 40, K_WARN, K_BG, 1);
-	UI_PrintString("THIS SYSTEM CANNOT", 10, 60, K_SOFT, K_BG, 1);
-	UI_PrintString("GIVE APPS THE SOUND", 7, 71, K_SOFT, K_BG, 1);
-	UI_PrintString("IT RECEIVES", 31, 82, K_SOFT, K_BG, 1);
+	at("NEEDS BANDIT 1.25", 13, 40, K_WARN);
+	at("THIS SYSTEM CANNOT", 10, 60, K_SOFT);
+	at("GIVE APPS THE SOUND", 7, 71, K_SOFT);
+	at("IT RECEIVES", 31, 82, K_SOFT);
 	bottom("|EXIT LEAVE");
 }
 
-/* WEATHER's: the level and its dBm, 30 segments from red, weak, to green, strong */
-static void draw_level(void)
+/* WEATHER's: the level and its dBm, 30 segments from red, weak, to green, strong. Only what changed; all of it: they are not there */
+static void draw_level(bool all)
 {
+	static int was, was_lit;
 	char b[12], *o;
-	int dbm = (int)s_level / 2 - 160, lit = (dbm + 130) * 30 / 90;
+	int dbm = (int)s_level / 2 - 160, lit;
 
-	o = APPS_PutInt(b, dbm);
-	put(o, " dBm");
-	UI_PrintPadded(b, 74, 52, K_TEXT, K_BG, 8);
+	if (!all && dbm <= was + 1 && dbm >= was - 1)      /* one dB up and down again is not worth a drawing */
+		dbm = was;
+	lit = (dbm + 130) * 30 / 90;
+	lit = lit < 0 ? 0 : lit > 30 ? 30 : lit;
+	if (all || dbm != was) {
+		o = APPS_PutInt(b, dbm);
+		put(o, " dBm");
+		UI_PrintPadded(b, 74, 52, K_TEXT, K_BG, 8);
+	}
+	if (all)                             /* something else may have been there: between them too */
+		ST7735S_FillRect(4, 63, 119, 8, K_BG);
 	for (int i = 0; i < 30; i++)
-		ST7735S_FillRect((uint8_t)(4 + 4 * i), 63, 3, 8,
-		                 i >= lit ? THEME_Mix(K_BG, K_DIM, 1u, 4u) : LEVEL_Color(3 * i - 127, K_TX, K_WARN, K_RX));
+		if (all || (i < lit) != (i < was_lit))
+			ST7735S_FillRect((uint8_t)(4 + 4 * i), 63, 3, 8,
+			                 i >= lit ? THEME_Mix(K_BG, K_DIM, 1u, 4u) : LEVEL_Color(3 * i - 127, K_TX, K_WARN, K_RX));
+	was = dbm;
+	was_lit = lit;
 }
 
 /* the newest alert, on one line under the channels */
@@ -618,19 +638,18 @@ static void draw_last(void)
 {
 	SameMsg_t m;
 
-	ST7735S_FillRect(0, 101, LCD_WIDTH, 12, K_BG);
 	if (s_list->n && SAME_Parse(s_list->a[0].h, &m)) {
 		unsigned lv = SAME_Level(m.event);
 		char t[18];
 		const char *nm = event_name(&m);
 		unsigned k = 0;
-		uint8_t x = tag(4, 102, m.event, level_color(lv), K_BG);
+		uint8_t x = badge(4, 102, m.event, level_color(lv));
 		for (; nm[k] && k < 16u; k++)
 			t[k] = nm[k];
 		t[k] = 0;
-		UI_PrintString(t, (uint8_t)(x + 3u), 103, s_list->a[0].flags & F_EOM ? K_DIM : K_TEXT, K_BG, 1);
+		at(t, (uint8_t)(x + 3u), 103, s_list->a[0].flags & F_EOM ? K_DIM : K_TEXT);
 	} else
-		UI_PrintString("NO ALERTS HEARD", 4, 103, K_DIM, K_BG, 1);
+		at("NO ALERTS HEARD", 4, 103, K_DIM);
 }
 
 /* WEATHER's station: WX tag, NOAA / CANADA, the frequency large, the level, the seven channels; and the newest alert */
@@ -639,21 +658,23 @@ static void draw_main(void)
 	char b[22];
 	uint8_t x = 4;
 
-	ST7735S_FillRect(0, 14, LCD_WIDTH, (uint8_t)(AREA_END - 14u), K_BG);
 	b[0] = 'W'; b[1] = 'X'; b[2] = (char)('1' + s_ch); b[3] = 0;
-	(void)tag(4, 16, b, K_ACCENT, K_BG);
-	UI_PrintString("NOAA / CANADA", 40, 17, K_SOFT, K_BG, 1);
+	(void)badge(4, 16, b, K_ACCENT);
+	at("NOAA / CANADA", 40, 17, K_SOFT);
 	UI_FormatFreq(b, freq_of(s_ch));
 	b[7] = 0;                            /* "162.475": the channels need three places */
-	UI_PrintString(b, 4, 28, K_TEXT, K_BG, 2);
-	(void)tag(85, 34, "MHz", K_BG, K_SOFT);
-	UI_PrintString("SIGNAL", 4, 52, K_SOFT, K_BG, 1);
-	draw_level();
-	UI_PrintString("CHANNEL", 4, 80, K_SOFT, K_BG, 1);
+	PG_Text(b, 4, 28, K_TEXT, K_BG, 2);
+	(void)PG_Tag(85, 34, "MHz", K_BG, K_SOFT, K_BG);
+	at("SIGNAL", 4, 52, K_SOFT);
+	{
+		bool there = PG_Own(74, 52, 48, 8, 16);
+		draw_level(!PG_Own(4, 63, 119, 8, 16) || !there);
+	}
+	at("CHANNEL", 4, 80, K_SOFT);
 	for (int i = 0; i < NCH; i++) {
 		b[0] = (char)('1' + i);
 		b[1] = 0;
-		x = (uint8_t)(tag(x, 90, b, i == s_ch ? K_ACCENT : THEME_Mix(K_BG, K_DIM, 1u, 3u), i == s_ch ? K_BG : K_TEXT) + 3u);
+		x = (uint8_t)(PG_Tag(x, 90, b, i == s_ch ? K_ACCENT : THEME_Mix(K_BG, K_DIM, 1u, 3u), i == s_ch ? K_BG : K_TEXT, K_BG) + 3u);
 	}
 	draw_last();
 	bottom("* BEST|MENU ALERTS");
@@ -736,30 +757,29 @@ static void draw_alert(void)
 	bool over;
 	uint8_t x, y;
 
-	ST7735S_FillRect(0, 14, LCD_WIDTH, (uint8_t)(AREA_END - 14u), K_BG);
 	if (!SAME_Parse(a->h, &m)) {
-		UI_PrintString("NOT READABLE", 4, 30, K_WARN, K_BG, 1);
+		at("NOT READABLE", 4, 30, K_WARN);
 		bottom("|EXIT BACK");
 		return;
 	}
 	lv = SAME_Level(m.event);
-	x = tag(4, 15, level_word(lv, m.event), level_color(lv), K_BG);
-	x = tag((uint8_t)(x + 3u), 15, m.org, THEME_Mix(K_BG, K_DIM, 1, 3), K_TEXT);
+	x = badge(4, 15, level_word(lv, m.event), level_color(lv));
+	x = PG_Tag((uint8_t)(x + 3u), 15, m.org, THEME_Mix(K_BG, K_DIM, 1, 3), K_TEXT, K_BG);
 	if (a->flags & F_EOM)
-		x = tag((uint8_t)(x + 3u), 15, "ENDED", K_RX, K_BG);
+		x = badge((uint8_t)(x + 3u), 15, "ENDED", K_RX);
 	n = name_lines(event_name(&m), l);
 	for (unsigned i = 0; i < n; i++)
-		UI_PrintString(l[i], 4, (uint8_t)(27u + 10u * i), lv >= 3u ? K_TX : K_TEXT, K_BG, 1);
+		at(l[i], 4, (uint8_t)(27u + 10u * i), lv >= 3u ? K_TX : K_TEXT);
 	y = 49;
-	UI_PrintString("FROM", 4, y, K_SOFT, K_BG, 1);
-	UI_PrintString(SAME_OrgName(m.org), 34, y, K_TEXT, K_BG, 1);
+	at("FROM", 4, y, K_SOFT);
+	at(SAME_OrgName(m.org), 34, y, K_TEXT);
 	y = (uint8_t)(y + 10u);
-	UI_PrintString("BY", 4, y, K_SOFT, K_BG, 1);
-	UI_PrintString(m.sender, 34, y, K_TEXT, K_BG, 1);
+	at("BY", 4, y, K_SOFT);
+	at(m.sender, 34, y, K_TEXT);
 	o = APPS_PutInt(b, a->agree);        /* how many of the bursts read the same, of how many */
 	*o++ = '/';
 	APPS_PutInt(o, a->votes);
-	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 4u - 6u * len_of(b)), y, K_SOFT, K_BG, 1);
+	at(b, (uint8_t)(LCD_WIDTH - 4u - 6u * len_of(b)), y, K_SOFT);
 	y = (uint8_t)(y + 10u);
 	now = now_unix();
 	sent = issued_unix(&m, now);
@@ -774,8 +794,8 @@ static void draw_alert(void)
 		hhmm(o, m.hh * 60u + m.mm);
 		sent = 0;
 	}
-	UI_PrintString("SENT", 4, y, K_SOFT, K_BG, 1);
-	UI_PrintString(b, 34, y, K_TEXT, K_BG, 1);
+	at("SENT", 4, y, K_SOFT);
+	at(b, 34, y, K_TEXT);
 	y = (uint8_t)(y + 10u);
 	over = sent && now >= sent + m.purge_min * 60u;
 	o = APPS_PutInt(b, (int)(m.purge_min / 60u));
@@ -788,14 +808,14 @@ static void draw_alert(void)
 		*o++ = '+';
 		APPS_PutInt(o, (int)(end / (24u * 60u)));
 	}
-	UI_PrintString(over ? "OVER" : "FOR", 4, y, over ? K_DIM : K_SOFT, K_BG, 1);
-	UI_PrintString(b, 34, y, over ? K_DIM : K_TEXT, K_BG, 1);
+	at(over ? "OVER" : "FOR", 4, y, over ? K_DIM : K_SOFT);
+	at(b, 34, y, over ? K_DIM : K_TEXT);
 	y = (uint8_t)(y + 11u);
 	s_area_n = area_lines(&m, l, 8);
 	if (s_area_top + 2u > s_area_n)
 		s_area_top = (uint8_t)(s_area_n > 2u ? s_area_n - 2u : 0u);
 	for (unsigned i = 0; i < 2u && s_area_top + i < s_area_n; i++)
-		UI_PrintString(l[s_area_top + i], 4, (uint8_t)(y + 10u * i), K_TEXT, K_BG, 1);
+		at(l[s_area_top + i], 4, (uint8_t)(y + 10u * i), K_TEXT);
 	bottom(s_area_n > 2u ? "UP/DN AREAS|EXIT BACK" : "|EXIT BACK");
 }
 
@@ -805,12 +825,11 @@ static void draw_list(void)
 {
 	char b[22];
 
-	ST7735S_FillRect(0, 14, LCD_WIDTH, (uint8_t)(AREA_END - 14u), K_BG);
-	UI_PrintString("ALERTS HEARD", 4, INFO_Y, K_SOFT, K_BG, 1);
+	at("ALERTS HEARD", 4, INFO_Y, K_SOFT);
 	APPS_PutInt(b, (int)s_list->n);
-	UI_PrintString(b, (uint8_t)(LCD_WIDTH - 4u - 6u * len_of(b)), INFO_Y, K_SOFT, K_BG, 1);
+	at(b, (uint8_t)(LCD_WIDTH - 4u - 6u * len_of(b)), INFO_Y, K_SOFT);
 	if (!s_list->n) {
-		UI_PrintString("NONE YET", 40, 60, K_DIM, K_BG, 1);
+		at("NONE YET", 40, 60, K_DIM);
 		bottom("|EXIT BACK");
 		return;
 	}
@@ -825,11 +844,10 @@ static void draw_list(void)
 		uint16_t bg = on ? K_SEL : K_BG;
 		SameMsg_t m;
 
-		ST7735S_FillRect(2, y, (uint8_t)(LCD_WIDTH - 4u), 13, bg);
-		for (unsigned c = 0; on && c < 4u; c++)   /* the corners rounded off */
-			ST7735S_FillRect((uint8_t)(c & 1u ? LCD_WIDTH - 3u : 2u), (uint8_t)(c & 2u ? y + 12u : y), 1, 1, K_BG);
+		if (on)
+			PG_Box(2, y, LCD_WIDTH - 4u, 13, bg, true);
 		if (!SAME_Parse(s_list->a[i].h, &m)) {
-			UI_PrintString("?", 4, (uint8_t)(y + 3u), K_WARN, bg, 1);
+			PG_Text("?", 4, (uint8_t)(y + 3u), K_WARN, bg, 1);
 			continue;
 		}
 		{
@@ -838,15 +856,15 @@ static void draw_list(void)
 			char t[16];
 			unsigned k = 0;
 			if (s_tags)
-				s_tags->tag(4, (uint8_t)(y + 2u), m.event, level_color(lv), K_BG, bg);
+				PG_Tag(4, (uint8_t)(y + 2u), m.event, level_color(lv), K_BG, bg);
 			else {
-				ST7735S_FillRect(4, (uint8_t)(y + 2u), 21, 9, level_color(lv));
-				UI_PrintString(m.event, 6, (uint8_t)(y + 3u), K_BG, level_color(lv), 1);
+				PG_Box(4, y + 2u, 21, 9, level_color(lv), false);
+				PG_Text(m.event, 6, (uint8_t)(y + 3u), K_BG, level_color(lv), 1);
 			}
 			for (; nm[k] && k < 15u; k++)
 				t[k] = nm[k];
 			t[k] = 0;
-			UI_PrintString(t, 31, (uint8_t)(y + 3u), K_TEXT, bg, 1);
+			PG_Text(t, 31, (uint8_t)(y + 3u), K_TEXT, bg, 1);
 		}
 	}
 	bottom("MENU OPEN|0 CLR|EXIT");
@@ -854,14 +872,19 @@ static void draw_list(void)
 
 static void draw(bool full)
 {
+	static uint32_t was;
+	uint32_t bar = s_needs | s_tone << 1 | (s_src != 0) << 2;
+
 	if (full) {
-		s_bar_sig = ~0u;
+		PG_Reset();
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, K_BG);
 	}
-	draw_bar();
-	if (!full && !s_redraw)
+	if (!full && !s_redraw && bar == was)
 		return;
+	was = bar;
 	s_redraw = false;
+	PG_Begin();
+	draw_bar();
 	if (s_needs)
 		draw_needs();
 	else if (s_view == V_ALERT && s_list->n)
@@ -870,15 +893,43 @@ static void draw(bool full)
 		draw_list();
 	else
 		draw_main();
+	PG_End();
 }
 
 /* ------------------------------------------------------------------ the receiver, as WEATHER holds it */
+static uint16_t s_af, s_hush;            /* REG_47 with the sound on; ms it stays off yet after a tuning */
+static bool     s_on;                    /* the receiver is set up (RADIO_ProbeListen) */
+
+/* From one channel to the next the chip's audio output keeps its power (the system's BK4819_RxRetune), and the sound is off for a
+ * moment: the whole set-up again would be a pop in the speaker each time. */
 static void tune(int ch)
 {
 	s_ch = (uint8_t)((ch + NCH) % NCH);
-	RADIO_ProbeListen(FREQ[s_ch]);
+	if (!s_on) {
+		const LightFeature_t *light = (const LightFeature_t *)SYS_Feature(SYS_FEATURE_LIGHT, 1);
+		Modulation_t mod = gVfo.mod;
+		gVfo.mod = MOD_FM;               /* a side on AM would be heard as AM here */
+		RADIO_ProbeListen(FREQ[s_ch]);
+		gVfo.mod = mod;
+		s_af = BK4819_ReadRegister(0x47);
+		s_on = true;
+		if (light)                       /* the station is there all the time: a lit LED says nothing and takes power */
+			light->led(false, false);
+	} else {
+		BK4819_WriteRegister(0x47, (uint16_t)(s_af & ~0x0F00u));
+		BK4819_SetFrequency(FREQ[s_ch]);
+		BK4819_WriteRegister(0x30, 0x0200);
+		BK4819_WriteRegister(0x30, 0xBFF1);
+		s_hush = 60;
+	}
 	s_level = RADIO_ProbeLevel();
 	s_redraw = true;
+}
+
+static void hush_tick(void)
+{
+	if (s_hush && !(s_hush = s_hush > APP_TICK_MS ? (uint16_t)(s_hush - APP_TICK_MS) : 0))
+		BK4819_WriteRegister(0x47, s_af);
 }
 
 /* WEATHER's look: each channel read three times, 40 ms to settle the first time, summed (one read 20 ms after a hop often
@@ -889,6 +940,8 @@ static void look(bool best)
 	int ch = 0;
 
 	RADIO_ProbeListen(0);
+	s_on = false;
+	s_hush = 0;
 	(void)RADIO_ProbeRssi(FREQ[0], 20000);           /* the VHF front end on before the first counts */
 	for (int round = 0; round < 3; round++)
 		for (int i = 0; i < NCH; i++) {
@@ -1085,6 +1138,8 @@ static void leave(void)
 	}
 	live_on(false);
 	sound_end();
+	s_on = false;
+	s_hush = 0;
 	RADIO_ProbeListen(0);
 	RADIO_ProbeEnd();
 	if (keep() && s_box->l.n) {          /* the flash has them now */
@@ -1171,6 +1226,7 @@ static AppsResult_t tick(bool full)
 			draw(true);
 		return APPS_STAY;
 	}
+	hush_tick();
 	heard_open(sound_tick());
 	alarm_tick();
 	beep_tick();
@@ -1183,11 +1239,13 @@ static AppsResult_t tick(bool full)
 		s_ms = 0;
 		s_level = RADIO_ProbeLevel();
 		if (s_view == V_MAIN && !full && !s_redraw)
-			draw_level();
+			draw_level(false);
 	}
 	draw(full);
 	return APPS_STAY;
 }
+
+#pragma clang attribute pop
 
 USER_APP_RX("WX ALERT", enter, key, tick, leave,
 	"1-7  CHANNEL\nUP/DN  NEXT\n*  STRONGEST\nMENU  ALERTS\n0  LISTEN ON\nEXIT  BACK/LEAVE\nALERTS HEARD:\nMENU  OPEN\n0  CLEAR\n"
