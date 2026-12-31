@@ -1,0 +1,15 @@
+{
+  "name": "FOX HUNT",
+  "title": "Fox hunt",
+  "version": "1.3",
+  "news": "The first public version.",
+  "category": "Tools",
+  "author": "@cvhviz",
+  "description": "Finds a hidden transmitter on foot, on the selected side's frequency. A tone rises and speeds up with the signal, so the screen can stay out of sight. UP and DOWN set an attenuator of six steps for when the signal fills the meter close by. MENU marks the level at a stop, and the level is then shown as stronger or weaker than there. On an NRF radio on AM, AM FIX sets the gain and there is no attenuator. For a fox that sends now and then, the last level stays on the screen with how long it has been quiet and when it is due. Receive only. In Bandit's look, with your theme's colors. Tried in the emulator only, not yet on a radio.",
+  "system": "1.0.24",
+  "sources": [
+    "fox.c"
+  ],
+  "picture": "fox.png",
+  "warning": "Not yet tried on a radio. Levels with the attenuator on are estimates."
+}

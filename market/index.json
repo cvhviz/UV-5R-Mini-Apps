@@ -141,6 +141,30 @@
      "crc": 3743228054,
      "api": 65748,
      "file": "x-same-1.4.bin"
+    },
+    {
+     "name": "AIRBAND",
+     "sum": 1311950995,
+     "size": 8948,
+     "crc": 3303869317,
+     "api": 65748,
+     "file": "x-airband-1.1.bin"
+    },
+    {
+     "name": "RAILROAD",
+     "sum": 669214936,
+     "size": 4736,
+     "crc": 993789655,
+     "api": 65748,
+     "file": "x-railroad-1.3.bin"
+    },
+    {
+     "name": "FOX HUNT",
+     "sum": 1707812574,
+     "size": 5732,
+     "crc": 2871939143,
+     "api": 65748,
+     "file": "x-fox-1.3.bin"
     }
    ],
    "release": true

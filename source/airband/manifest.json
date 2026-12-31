@@ -1,0 +1,15 @@
+{
+  "name": "AIRBAND",
+  "title": "Airband",
+  "version": "1.1",
+  "news": "The first public version.",
+  "category": "Listen",
+  "author": "@cvhviz",
+  "description": "Listens to aircraft, 108 to 137 MHz. The common US or UK channels, and four airports of your own with tower, ground, approach, departure, ATIS and CTAF. Scans a list, and looks at 121.5 while the channel is quiet. Knows the 8.33 kHz channel names. Receive only. In some countries, the UK among them, listening to air traffic is not allowed without permission. Not for flying.",
+  "system": "1.0.24",
+  "sources": [
+    "airband.c"
+  ],
+  "picture": "airband.png",
+  "warning": "Not yet tried on a radio."
+}
