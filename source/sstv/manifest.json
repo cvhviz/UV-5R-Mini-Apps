@@ -1,0 +1,24 @@
+{
+  "name": "SSTV",
+  "title": "SSTV",
+  "version": "1.7",
+  "author": "@ok1cdj",
+  "category": "Digital",
+  "system": "1.0.24",
+  "needs": "SYS_FEATURE_HEAR",
+  "description": "Receives SSTV pictures (Robot 36 and PD120), as the space station sends them, and shows them on the display as they come. Nothing to solder. The space station on 437.550 and 145.800, your VFO or a typed frequency, tuned in steps of 2.5 kHz for the Doppler shift. A [web page](https://uv5r-sstv.ok1cdj.com/) takes the pictures over Bluetooth. Receive only. Needs Bandit 1.25.",
+  "sources": [
+    "sstv.c",
+    "page.h",
+    "sstv_ble.c",
+    "sstv_ble.h",
+    "sstv_core.c",
+    "sstv_core.h",
+    "sstv_link.c",
+    "sstv_link.h",
+    "sstv_proto.h"
+  ],
+  "picture": "sstv.png",
+  "warning": "This version has been tried in the emulator only, not yet on a radio.",
+  "news": "1.7: Bandit's look, the settings in a list, how far a picture is and how long it takes, and the sound from Bandit itself."
+}
